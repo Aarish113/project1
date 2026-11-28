@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>5v5 Football — Phase 1 Sandbox</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- Pre-match menu -->
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <h1>⚽ 5v5 Football Sandbox</h1>
+      <div class="row"><label for="homeFormation">Home formation</label><select id="homeFormation"></select></div>
+      <div class="row"><label for="awayFormation">Away formation</label><select id="awayFormation"></select></div>
+      <div class="row">
+        <label for="humanTeam">Your team</label>
+        <select id="humanTeam"><option value="0">Home (red)</option><option value="1">Away (blue)</option></select>
+      </div>
+      <div class="row"><label for="humanSlot">Your role</label><select id="humanSlot"></select></div>
+      <div class="row">
+        <label for="halfLength">Half length</label>
+        <select id="halfLength">
+          <option value="3" selected>3 minutes</option>
+          <option value="5">5 minutes</option>
+          <option value="10">10 minutes</option>
+        </select>
+      </div>
+      <div class="row"><label for="offside">Offside</label><input type="checkbox" id="offside" /></div>
+      <div class="row"><label for="fouls">Fouls &amp; penalties</label><input type="checkbox" id="fouls" checked /></div>
+      <button id="startBtn">Kick Off</button>
+      <p class="hint">
+        <kbd>Q</kbd> cycle home formation<br />
+        <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Space</kbd> hold/release pass<br />
+        <kbd>Mouse</kbd> aim · <kbd>Click</kbd> hold/release shoot · <kbd>E</kbd> tackle / GK dive<br />
+        Hold a direction sideways to your aim while charging to curve<br />
+        <kbd>Esc</kbd> pause · <kbd>B</kbd> debug overlay
+      </p>
+    </div>
+  </div>
+
+  <!-- Pause -->
+  <div id="pause" class="overlay hidden">
+    <div class="panel">
+      <h1>Paused</h1>
+      <button id="resumeBtn">Resume</button>
+      <button id="quitBtn" class="secondary">Quit to Menu</button>
+    </div>
+  </div>
+
+  <!-- Full time -->
+  <div id="fulltime" class="overlay hidden">
+    <div class="panel">
+      <h1>Full Time</h1>
+      <p id="ftScore" class="ft-score"></p>
+      <button id="againBtn">Back to Menu</button>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
