@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>5v5 Football — Phase 1 Sandbox</title>
+  <title>5v5 Football</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -11,31 +11,76 @@
 
   <!-- Pre-match menu -->
   <div id="menu" class="overlay">
-    <div class="panel">
-      <h1>⚽ 5v5 Football Sandbox</h1>
-      <div class="row"><label for="homeFormation">Home formation</label><select id="homeFormation"></select></div>
-      <div class="row"><label for="awayFormation">Away formation</label><select id="awayFormation"></select></div>
-      <div class="row">
-        <label for="humanTeam">Your team</label>
-        <select id="humanTeam"><option value="0">Home (red)</option><option value="1">Away (blue)</option></select>
+    <div class="panel menu-panel">
+      <h1>5v5 Football · Match Setup</h1>
+
+      <div class="top-controls">
+        <div class="control-block">
+          <span class="field-label">Your Team</span>
+          <div id="humanTeam" class="seg-group">
+            <button type="button" class="seg-btn active" data-value="0">Home</button>
+            <button type="button" class="seg-btn" data-value="1">Away</button>
+          </div>
+        </div>
+        <div class="control-block">
+          <span class="field-label">Half Length</span>
+          <div id="halfLength" class="seg-group">
+            <button type="button" class="seg-btn active" data-value="3">3 min</button>
+            <button type="button" class="seg-btn" data-value="5">5 min</button>
+            <button type="button" class="seg-btn" data-value="10">10 min</button>
+          </div>
+        </div>
       </div>
-      <div class="row"><label for="humanSlot">Your role</label><select id="humanSlot"></select></div>
-      <div class="row">
-        <label for="halfLength">Half length</label>
-        <select id="halfLength">
-          <option value="3" selected>3 minutes</option>
-          <option value="5">5 minutes</option>
-          <option value="10">10 minutes</option>
-        </select>
+
+      <div class="teams-grid">
+        <div id="teamCard0" class="team-card is-you">
+          <div class="team-card-head">
+            <span class="team-side">Home</span>
+            <span id="teamBadge0" class="team-badge you">YOU</span>
+          </div>
+          <input type="text" id="homeName" class="team-input" value="Home" maxlength="12" placeholder="Team name" autocomplete="off" />
+          <div class="swatch-row" id="homeColors">
+            <input type="color" id="homeColorCustom" class="swatch-custom" value="#e63946" title="Custom jersey color" />
+          </div>
+          <span class="sub-label">Formation</span>
+          <div id="homeFormation" class="pill-group"></div>
+        </div>
+
+        <div id="teamCard1" class="team-card">
+          <div class="team-card-head">
+            <span class="team-side">Away</span>
+            <span id="teamBadge1" class="team-badge">CPU</span>
+          </div>
+          <input type="text" id="awayName" class="team-input" value="Away" maxlength="12" placeholder="Team name" autocomplete="off" />
+          <div class="swatch-row" id="awayColors">
+            <input type="color" id="awayColorCustom" class="swatch-custom" value="#3b82f6" title="Custom jersey color" />
+          </div>
+          <span class="sub-label">Formation</span>
+          <div id="awayFormation" class="pill-group"></div>
+        </div>
       </div>
-      <div class="row"><label for="offside">Offside</label><input type="checkbox" id="offside" /></div>
-      <div class="row"><label for="fouls">Fouls &amp; penalties</label><input type="checkbox" id="fouls" checked /></div>
-      <button id="startBtn">Kick Off</button>
+
+      <div class="role-section">
+        <span class="field-label">Your Role</span>
+        <div id="humanSlot" class="pill-group role-pills"></div>
+      </div>
+
+      <div class="rules-row">
+        <label class="toggle-item" for="offside">
+          <span>Offside</span>
+          <input type="checkbox" id="offside" />
+        </label>
+        <label class="toggle-item" for="fouls">
+          <span>Fouls &amp; Penalties</span>
+          <input type="checkbox" id="fouls" checked />
+        </label>
+      </div>
+
+      <button id="startBtn" class="primary-btn">Kick Off</button>
+
       <p class="hint">
-        <kbd>Q</kbd> cycle home formation<br />
-        <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Space</kbd> hold/release pass<br />
-        <kbd>Mouse</kbd> aim · <kbd>Click</kbd> hold/release shoot · <kbd>E</kbd> tackle / GK dive<br />
-        Hold a direction sideways to your aim while charging to curve<br />
+        <kbd>Q</kbd> cycle home formation · <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Space</kbd> pass<br />
+        <kbd>Mouse</kbd> aim · <kbd>Click</kbd> shoot · <kbd>E</kbd> tackle / GK dive · Curve with movement while charging<br />
         <kbd>Esc</kbd> pause · <kbd>B</kbd> debug overlay
       </p>
     </div>
@@ -44,8 +89,8 @@
   <!-- Pause -->
   <div id="pause" class="overlay hidden">
     <div class="panel">
-      <h1>Paused</h1>
-      <button id="resumeBtn">Resume</button>
+      <h1>Match Paused</h1>
+      <button id="resumeBtn" class="primary-btn">Resume Match</button>
       <button id="quitBtn" class="secondary">Quit to Menu</button>
     </div>
   </div>
@@ -55,7 +100,7 @@
     <div class="panel">
       <h1>Full Time</h1>
       <p id="ftScore" class="ft-score"></p>
-      <button id="againBtn">Back to Menu</button>
+      <button id="againBtn" class="primary-btn">Back to Menu</button>
     </div>
   </div>
 
