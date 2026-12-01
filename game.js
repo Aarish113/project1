@@ -1291,15 +1291,13 @@ async function tryLockLandscape() {
   } catch (_) {}
 }
 
-// Page lock: prevent swipe-reload (pull-to-refresh), edge-swipe back/forward, and pinch-zoom
-let panelTouchStartY = 0;
+// Page lock: prevent swipe-reload (pull-to-refresh), edge-swipe back/forward, scrolling, and pinch-zoom
 document.addEventListener('touchstart', (e) => {
   if (e.touches.length > 1) {
     e.preventDefault();
     return;
   }
   const t = e.touches[0];
-  panelTouchStartY = t.clientY;
   const nearEdge = t.clientX <= 26 || t.clientX >= window.innerWidth - 26;
   if (nearEdge && !e.target.closest('input, button, label')) {
     e.preventDefault();
@@ -1312,22 +1310,7 @@ document.addEventListener('touchmove', (e) => {
     return;
   }
   if (e.target.closest('input[type="range"]')) return;
-  const panel = e.target.closest('.panel');
-  if (!panel) {
-    e.preventDefault();
-    return;
-  }
-  const t = e.touches[0];
-  const dy = t.clientY - panelTouchStartY;
-  panelTouchStartY = t.clientY;
-  const canScroll = panel.scrollHeight > panel.clientHeight + 1;
-  if (!canScroll) {
-    e.preventDefault();
-    return;
-  }
-  const atTop = panel.scrollTop <= 0 && dy > 0;
-  const atBottom = panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 1 && dy < 0;
-  if (atTop || atBottom) {
+  if (view.isMobile || settings.touchMode === 'on' || !e.target.closest('.panel')) {
     e.preventDefault();
   }
 }, { passive: false });

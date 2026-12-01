@@ -780,28 +780,264 @@ kbd {
   margin: 6px 0 4px;
 }
 
-/* Compact landscape mobile layout for panels */
-body.is-mobile .overlay { padding: 8px; }
-body.is-mobile .panel { padding: 14px 18px; }
-body.is-mobile .menu-panel { width: min(640px, 96%); }
-body.is-mobile .settings-panel { width: min(460px, 76%); }
-body.is-mobile h1 { font-size: 14px; }
-body.is-mobile .panel-head-row { margin-bottom: 10px; padding-bottom: 8px; }
-body.is-mobile .top-controls { gap: 8px; margin-bottom: 10px; }
-body.is-mobile .teams-grid { gap: 8px; margin-bottom: 10px; }
-body.is-mobile .team-card { padding: 9px 10px; }
-body.is-mobile .role-section { margin-bottom: 8px; }
-body.is-mobile .primary-btn { margin-top: 10px; padding: 10px 14px; font-size: 14px; }
-body.is-mobile .hint { margin-top: 10px; padding: 7px 10px; line-height: 1.5; font-size: 11px; }
+/* Zero-scroll compact mobile layout for panels */
+body.is-mobile .overlay,
+body.is-short .overlay {
+  padding: 6px;
+}
 
-body.is-short .panel { padding: 12px 16px; max-height: 96%; }
-body.is-short .settings-grid { gap: 7px 10px; margin-bottom: 8px; }
-body.is-short .setting-row { padding: 6px 8px; gap: 4px; }
-body.is-short .toggle-item { padding: 6px 10px; font-size: 11.5px; }
+body.is-mobile .panel,
+body.is-short .panel {
+  overflow: hidden;
+  touch-action: none;
+  max-height: 98%;
+  padding: 10px 14px;
+}
 
-body.is-narrow .top-controls,
-body.is-narrow .teams-grid,
-body.is-narrow .rules-row,
-body.is-narrow .settings-grid {
+body.is-mobile h1,
+body.is-short h1 {
+  font-size: 13.5px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+}
+
+body.is-mobile .panel-head-row,
+body.is-short .panel-head-row {
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+}
+
+body.is-mobile .panel-head-row h1,
+body.is-short .panel-head-row h1 {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+body.is-mobile .field-label,
+body.is-short .field-label {
+  font-size: 10px;
+  margin-bottom: 3px;
+}
+
+body.is-mobile .sub-label,
+body.is-short .sub-label {
+  font-size: 9.5px;
+  margin-top: 5px;
+  margin-bottom: 3px;
+}
+
+body.is-mobile .seg-btn,
+body.is-short .seg-btn {
+  padding: 5px 6px;
+  font-size: 11.5px;
+}
+
+body.is-mobile .team-card,
+body.is-short .team-card {
+  padding: 7px 9px;
+}
+
+body.is-mobile .team-card-head,
+body.is-short .team-card-head {
+  margin-bottom: 4px;
+}
+
+body.is-mobile .team-input,
+body.is-short .team-input {
+  padding: 4px 8px;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+
+body.is-mobile .swatch-row,
+body.is-short .swatch-row {
+  gap: 4px;
+}
+
+body.is-mobile .swatch-btn,
+body.is-short .swatch-btn {
+  width: 16px;
+  height: 16px;
+}
+
+body.is-mobile .swatch-custom,
+body.is-short .swatch-custom {
+  width: 17px;
+  height: 17px;
+}
+
+body.is-mobile .pill-group,
+body.is-short .pill-group {
+  gap: 3px;
+}
+
+body.is-mobile .pill-btn,
+body.is-short .pill-btn {
+  padding: 3px 6px;
+  font-size: 10.5px;
+}
+
+body.is-mobile .role-pills .pill-btn,
+body.is-short .role-pills .pill-btn {
+  min-width: 0;
+  padding: 5px 4px;
+  font-size: 11px;
+}
+
+body.is-mobile .toggle-item,
+body.is-short .toggle-item {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+body.is-mobile .primary-btn,
+body.is-short .primary-btn {
+  margin-top: 8px;
+  padding: 9px 12px;
+  font-size: 13.5px;
+}
+
+body.is-mobile button.secondary,
+body.is-short button.secondary {
+  margin-top: 7px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
+/* Landscape mobile 2-column menu dashboard (no scroll required) */
+body.is-mobile:not(.is-narrow) .menu-panel,
+body.is-short:not(.is-narrow) .menu-panel {
+  width: min(760px, 97%);
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 6px 10px;
+  align-items: stretch;
+}
+
+body.is-mobile:not(.is-narrow) .menu-panel .panel-head-row,
+body.is-short:not(.is-narrow) .menu-panel .panel-head-row {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+body.is-mobile:not(.is-narrow) .menu-panel .teams-grid,
+body.is-short:not(.is-narrow) .menu-panel .teams-grid {
+  grid-column: 1;
+  grid-row: 2 / 4;
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+body.is-mobile:not(.is-narrow) .menu-panel .top-controls,
+body.is-short:not(.is-narrow) .menu-panel .top-controls {
+  grid-column: 2;
+  grid-row: 2;
   grid-template-columns: 1fr;
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+body.is-mobile:not(.is-narrow) .menu-panel .rules-row,
+body.is-short:not(.is-narrow) .menu-panel .rules-row {
+  grid-column: 2;
+  grid-row: 3;
+  gap: 6px;
+  margin-bottom: 0;
+  align-self: end;
+}
+
+body.is-mobile:not(.is-narrow) .menu-panel .role-section,
+body.is-short:not(.is-narrow) .menu-panel .role-section {
+  grid-column: 1;
+  grid-row: 4;
+  margin-bottom: 0;
+}
+
+body.is-mobile:not(.is-narrow) .menu-panel #startBtn,
+body.is-short:not(.is-narrow) .menu-panel #startBtn {
+  grid-column: 2;
+  grid-row: 4;
+  margin-top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.is-mobile:not(.is-narrow) .menu-panel .hint,
+body.is-short:not(.is-narrow) .menu-panel .hint {
+  display: none;
+}
+
+/* Compact landscape Settings panel (no scroll, leaves side controls visible) */
+body.is-mobile:not(.is-narrow) .settings-panel,
+body.is-short:not(.is-narrow) .settings-panel {
+  width: min(580px, 80%);
+}
+
+body.is-mobile:not(.is-narrow) .settings-grid,
+body.is-short:not(.is-narrow) .settings-grid {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px 7px;
+  margin-bottom: 6px;
+}
+
+body.is-mobile .setting-row,
+body.is-short .setting-row {
+  padding: 5px 7px;
+  gap: 3px;
+}
+
+body.is-mobile .setting-label,
+body.is-short .setting-label {
+  font-size: 9.5px;
+}
+
+body.is-mobile .setting-val,
+body.is-short .setting-val {
+  font-size: 10.5px;
+}
+
+body.is-mobile .settings-toggles,
+body.is-short .settings-toggles {
+  margin-bottom: 6px;
+  gap: 6px;
+}
+
+body.is-mobile .settings-actions .primary-btn,
+body.is-mobile .settings-actions button.secondary,
+body.is-short .settings-actions .primary-btn,
+body.is-short .settings-actions button.secondary {
+  margin-top: 0;
+  padding: 8px 12px;
+}
+
+body.is-mobile .hint {
+  margin-top: 6px;
+  padding: 6px 8px;
+  line-height: 1.4;
+  font-size: 10.5px;
+}
+
+body.is-narrow:not(.is-mobile) .top-controls,
+body.is-narrow:not(.is-mobile) .teams-grid,
+body.is-narrow:not(.is-mobile) .rules-row,
+body.is-narrow:not(.is-mobile) .settings-grid {
+  grid-template-columns: 1fr;
+}
+
+body.is-mobile.is-narrow .top-controls,
+body.is-mobile.is-narrow .rules-row {
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+body.is-mobile.is-narrow .teams-grid {
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+body.is-mobile.is-narrow .settings-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-bottom: 6px;
 }
