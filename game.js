@@ -948,14 +948,43 @@ function humanControl(S, p, inp, dt) {
   const k = inp.keys;
   let mx = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
   let my = (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0);
-  const l = Math.hypot(mx, my);
-  if (l) { mx /= l; my /= l; }
+  const kl = Math.hypot(mx, my);
+  if (kl) { mx /= kl; my /= kl; }
+
+  const jx = touchInput.joyVec.x, jy = touchInput.joyVec.y;
+  const jl = Math.hypot(jx, jy);
+  if (jl > 0) {
+    mx = jx;
+    my = jy;
+  }
+
   p.moveX = mx; p.moveY = my;
-  p.sprint = !!(k.ShiftLeft || k.ShiftRight);
-  p.aimAng = Math.atan2(inp.mouse.y - p.y, inp.mouse.x - p.x);
+  const touchSprint = settings.sprintMode === 'toggle' ? touchInput.sprintToggled : touchInput.sprintHeld;
+  p.sprint = !!(k.ShiftLeft || k.ShiftRight || touchSprint);
+
+  if (touchInput.active) {
+    if (touchInput.shootAimActive || touchInput.passAimActive) {
+      p.aimAng = touchInput.aimAng;
+    } else if (!p.charging) {
+      if (jl > 0) {
+        touchInput.aimAng = Math.atan2(jy, jx);
+        touchInput.hasAim = true;
+        p.aimAng = touchInput.aimAng;
+      } else if (touchInput.hasAim) {
+        p.aimAng = touchInput.aimAng;
+      } else {
+        p.aimAng = p.dir;
+      }
+    }
+    inp.mouse.x = p.x + Math.cos(p.aimAng) * 90;
+    inp.mouse.y = p.y + Math.sin(p.aimAng) * 90;
+  } else {
+    p.aimAng = Math.atan2(inp.mouse.y - p.y, inp.mouse.x - p.x);
+  }
   p.state = 'human';
 
-  const passHeld = !!k.Space, shotHeld = inp.mouseDown;
+  const passHeld = !!(k.Space || touchInput.passDown);
+  const shotHeld = !!(inp.mouseDown || touchInput.shootDown);
   if (!p.charging) {
     if (passHeld) { p.charging = 'pass'; p.charge = 0; p.curve = 0; }
     else if (shotHeld) { p.charging = 'shot'; p.charge = 0; p.curve = 0; }
@@ -1059,15 +1088,122 @@ function step(S, inp, dt) {
   }
 }
 
-/* ===================== 4. INPUT ===================== */
-const canvas = document.getElementById('game');
+/* ===================== 4. INPUT, MOBILE & SETTINGS ===================== */
+const $ = (id) => document.getElementById(id);
+const canvas = $('game');
 const ctx = canvas.getContext('2d');
-const view = { scale: 1, ox: 0, oy: 0, dpr: 1, camX: 0, camY: 0, zoom: 1 };
-const input = { keys: {}, mouse: { x: CX, y: CY }, screenMouse: null, mouseDown: false, tackleQueued: false };
+const appShell = $('app-shell');
+const app = { S: null, mode: 'menu', paused: false, debug: false, settingsOpen: false, settingsReturnTo: 'menu' };
+
+const SETTINGS_KEY = 'football5v5_settings_v1';
+const DEFAULT_SETTINGS = {
+  opacity: 45,
+  joySize: 100,
+  btnSize: 100,
+  margin: 22,
+  deadzone: 10,
+  touchMode: 'auto',
+  joyMode: 'dynamic',
+  sprintMode: 'hold',
+  extraBtns: true,
+  autoLandscape: true,
+};
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_SETTINGS, ...parsed };
+  } catch (_) {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch (_) {}
+}
+
+let settings = loadSettings();
+
+function detectMobileDevice() {
+  const ua = navigator.userAgent || '';
+  const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(ua);
+  const iPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const coarse = window.matchMedia ? window.matchMedia('(pointer: coarse)').matches : false;
+  const noHover = window.matchMedia ? window.matchMedia('(hover: none)').matches : false;
+  const hasTouch = navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+  const minScreen = Math.min(window.screen.width || window.innerWidth, window.screen.height || window.innerHeight);
+  return uaMobile || iPadOS || (coarse && noHover) || (hasTouch && coarse && minScreen <= 1024);
+}
+
+function isTextInputFocused() {
+  const el = document.activeElement;
+  return !!(el && el.tagName === 'INPUT' && el.type !== 'checkbox' && el.type !== 'range');
+}
+
+const view = {
+  scale: 1, ox: 0, oy: 0, dpr: 1, camX: 0, camY: 0, zoom: 1,
+  w: window.innerWidth, h: window.innerHeight,
+  isMobile: detectMobileDevice(),
+  isLandscapeRotated: false,
+};
+
+const input = {
+  keys: {},
+  mouse: { x: CX, y: CY },
+  screenMouse: null,
+  mouseDown: false,
+  tackleQueued: false,
+};
+
+const touchInput = {
+  active: false,
+  joyPointerId: null,
+  joyOrigin: { x: 0, y: 0 },
+  joyVec: { x: 0, y: 0 },
+  joyActive: false,
+  aimAng: 0,
+  hasAim: false,
+  sprintPointerId: null,
+  sprintHeld: false,
+  sprintToggled: false,
+  shootPointerId: null,
+  shootDown: false,
+  shootOrigin: { x: 0, y: 0 },
+  shootAimActive: false,
+  passPointerId: null,
+  passDown: false,
+  passOrigin: { x: 0, y: 0 },
+  passAimActive: false,
+};
+
+function isTouchControlsEnabled() {
+  if (settings.touchMode === 'on') return true;
+  if (settings.touchMode === 'off') return false;
+  return view.isMobile;
+}
+
+function clientToLocalPoint(clientX, clientY) {
+  if (view.isLandscapeRotated) {
+    return { x: clientY, y: window.innerWidth - clientX };
+  }
+  return { x: clientX, y: clientY };
+}
+
+function screenDeltaToLocal(dsx, dsy) {
+  if (view.isLandscapeRotated) {
+    return { dx: dsy, dy: -dsx };
+  }
+  return { dx: dsx, dy: dsy };
+}
 
 function screenToWorld(clientX, clientY) {
-  const sx = (clientX * view.dpr - view.ox) / view.scale;
-  const sy = (clientY * view.dpr - view.oy) / view.scale;
+  const local = clientToLocalPoint(clientX, clientY);
+  const sx = (local.x * view.dpr - view.ox) / view.scale;
+  const sy = (local.y * view.dpr - view.oy) / view.scale;
   return {
     x: view.camX + sx / view.zoom,
     y: view.camY + sy / view.zoom,
@@ -1081,26 +1217,355 @@ function updateMouseWorld() {
   input.mouse.y = w.y;
 }
 
+function applyControlStyles() {
+  const root = document.documentElement;
+  root.style.setProperty('--ctrl-opacity', (settings.opacity / 100).toFixed(2));
+  root.style.setProperty('--joy-scale', (settings.joySize / 100).toFixed(2));
+  root.style.setProperty('--btn-scale', (settings.btnSize / 100).toFixed(2));
+  root.style.setProperty('--ctrl-margin', `${settings.margin}px`);
+  $('extraButtons').classList.toggle('hidden', !settings.extraBtns);
+}
+
 function resize() {
+  view.isMobile = detectMobileDevice();
+  touchInput.active = isTouchControlsEnabled();
+  document.body.classList.toggle('is-mobile', view.isMobile || settings.touchMode === 'on');
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  if (!isTextInputFocused()) {
+    const wantsLandscape = (view.isMobile || settings.touchMode === 'on') && settings.autoLandscape;
+    view.isLandscapeRotated = wantsLandscape && vh > vw;
+  }
+
+  if (view.isLandscapeRotated) {
+    view.w = vh;
+    view.h = vw;
+    appShell.style.width = `${vh}px`;
+    appShell.style.height = `${vw}px`;
+    appShell.style.left = `${vw}px`;
+    appShell.style.top = '0px';
+    appShell.style.transformOrigin = '0 0';
+    appShell.style.transform = 'rotate(90deg)';
+  } else {
+    view.w = vw;
+    view.h = vh;
+    appShell.style.width = `${vw}px`;
+    appShell.style.height = `${vh}px`;
+    appShell.style.left = '0px';
+    appShell.style.top = '0px';
+    appShell.style.transformOrigin = '';
+    appShell.style.transform = '';
+  }
+
   view.dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.floor(window.innerWidth * view.dpr);
-  canvas.height = Math.floor(window.innerHeight * view.dpr);
+  canvas.width = Math.floor(view.w * view.dpr);
+  canvas.height = Math.floor(view.h * view.dpr);
   view.scale = Math.min(canvas.width / CFG.W, canvas.height / CFG.H);
   view.ox = (canvas.width - CFG.W * view.scale) / 2;
   view.oy = (canvas.height - CFG.H * view.scale) / 2;
+  document.body.classList.toggle('is-narrow', view.w <= 560);
+  document.body.classList.toggle('is-short', view.h <= 480);
   updateMouseWorld();
+  if (typeof refreshControlVisibility === 'function') refreshControlVisibility();
 }
+
 window.addEventListener('resize', resize);
-resize();
+window.addEventListener('orientationchange', () => setTimeout(resize, 80));
+if (window.matchMedia) {
+  const coarseMQ = window.matchMedia('(pointer: coarse)');
+  if (coarseMQ.addEventListener) coarseMQ.addEventListener('change', resize);
+}
+
+async function tryLockLandscape() {
+  if (!view.isMobile || !settings.autoLandscape) return;
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    }
+  } catch (_) {}
+  try {
+    if (screen.orientation && screen.orientation.lock) {
+      await screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch (_) {}
+}
+
+// Page lock: prevent swipe-reload (pull-to-refresh), edge-swipe back/forward, and pinch-zoom
+let panelTouchStartY = 0;
+document.addEventListener('touchstart', (e) => {
+  if (e.touches.length > 1) {
+    e.preventDefault();
+    return;
+  }
+  const t = e.touches[0];
+  panelTouchStartY = t.clientY;
+  const nearEdge = t.clientX <= 26 || t.clientX >= window.innerWidth - 26;
+  if (nearEdge && !e.target.closest('input, button, label')) {
+    e.preventDefault();
+  }
+}, { passive: false });
+
+document.addEventListener('touchmove', (e) => {
+  if (e.touches.length > 1) {
+    e.preventDefault();
+    return;
+  }
+  if (e.target.closest('input[type="range"]')) return;
+  const panel = e.target.closest('.panel');
+  if (!panel) {
+    e.preventDefault();
+    return;
+  }
+  const t = e.touches[0];
+  const dy = t.clientY - panelTouchStartY;
+  panelTouchStartY = t.clientY;
+  const canScroll = panel.scrollHeight > panel.clientHeight + 1;
+  if (!canScroll) {
+    e.preventDefault();
+    return;
+  }
+  const atTop = panel.scrollTop <= 0 && dy > 0;
+  const atBottom = panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 1 && dy < 0;
+  if (atTop || atBottom) {
+    e.preventDefault();
+  }
+}, { passive: false });
+
+['gesturestart', 'gesturechange', 'gestureend'].forEach((evt) => {
+  document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+});
 
 canvas.addEventListener('mousemove', (e) => {
+  if (touchInput.active) return;
   input.screenMouse = { x: e.clientX, y: e.clientY };
   updateMouseWorld();
 });
-canvas.addEventListener('mousedown', (e) => { if (e.button === 0) input.mouseDown = true; });
+canvas.addEventListener('mousedown', (e) => {
+  if (touchInput.active) return;
+  if (e.button === 0) input.mouseDown = true;
+});
 window.addEventListener('mouseup', (e) => { if (e.button === 0) input.mouseDown = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-window.addEventListener('blur', () => { input.keys = {}; input.mouseDown = false; });
+
+// Touch-aiming on open canvas area (non-shooting touch drag)
+let canvasAimPointerId = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' || !touchInput.active) return;
+  if (canvasAimPointerId !== null) return;
+  canvasAimPointerId = e.pointerId;
+  const w = screenToWorld(e.clientX, e.clientY);
+  if (app.S && app.S.human) {
+    touchInput.aimAng = Math.atan2(w.y - app.S.human.y, w.x - app.S.human.x);
+    touchInput.hasAim = true;
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== canvasAimPointerId) return;
+  const w = screenToWorld(e.clientX, e.clientY);
+  if (app.S && app.S.human) {
+    touchInput.aimAng = Math.atan2(w.y - app.S.human.y, w.x - app.S.human.x);
+    touchInput.hasAim = true;
+  }
+});
+const clearCanvasAim = (e) => {
+  if (e.pointerId === canvasAimPointerId) canvasAimPointerId = null;
+};
+canvas.addEventListener('pointerup', clearCanvasAim);
+canvas.addEventListener('pointercancel', clearCanvasAim);
+
+function resetTouchControls() {
+  touchInput.joyPointerId = null;
+  touchInput.joyVec.x = 0;
+  touchInput.joyVec.y = 0;
+  touchInput.joyActive = false;
+  touchInput.sprintPointerId = null;
+  touchInput.sprintHeld = false;
+  touchInput.sprintToggled = false;
+  touchInput.shootPointerId = null;
+  touchInput.shootDown = false;
+  touchInput.shootAimActive = false;
+  touchInput.passPointerId = null;
+  touchInput.passDown = false;
+  touchInput.passAimActive = false;
+  canvasAimPointerId = null;
+
+  const joyBase = $('joystickBase');
+  const joyKnob = $('joystickKnob');
+  joyBase.classList.remove('active');
+  joyBase.style.left = '';
+  joyBase.style.bottom = '';
+  joyKnob.style.transform = 'translate(0px, 0px)';
+  $('sprintBtn').classList.remove('active');
+  $('shootBtn').classList.remove('active');
+  $('passBtn').classList.remove('active');
+  $('tackleBtn').classList.remove('active');
+}
+
+window.addEventListener('blur', () => {
+  input.keys = {};
+  input.mouseDown = false;
+  resetTouchControls();
+});
+
+// Virtual Joystick & Touch Buttons
+const joyZone = $('joystickZone');
+const joyBase = $('joystickBase');
+const joyKnob = $('joystickKnob');
+
+function updateJoystickFromPointer(clientX, clientY) {
+  const dsx = clientX - touchInput.joyOrigin.x;
+  const dsy = clientY - touchInput.joyOrigin.y;
+  const { dx, dy } = screenDeltaToLocal(dsx, dsy);
+  const maxR = 46 * (settings.joySize / 100);
+  const d = Math.hypot(dx, dy);
+  const clamped = Math.min(d, maxR);
+  const ux = d > 0.001 ? dx / d : 0;
+  const uy = d > 0.001 ? dy / d : 0;
+  joyKnob.style.transform = `translate(${(ux * clamped).toFixed(1)}px, ${(uy * clamped).toFixed(1)}px)`;
+
+  const dz = settings.deadzone / 100;
+  const mag = maxR > 0 ? Math.min(1, d / maxR) : 0;
+  if (mag <= dz) {
+    touchInput.joyVec.x = 0;
+    touchInput.joyVec.y = 0;
+  } else {
+    const scaled = (mag - dz) / (1 - dz);
+    touchInput.joyVec.x = ux * scaled;
+    touchInput.joyVec.y = uy * scaled;
+  }
+}
+
+joyZone.addEventListener('pointerdown', (e) => {
+  if (touchInput.joyPointerId !== null || app.mode !== 'play' || app.paused) return;
+  e.preventDefault();
+  joyZone.setPointerCapture(e.pointerId);
+  touchInput.joyPointerId = e.pointerId;
+  touchInput.joyActive = true;
+  joyBase.classList.add('active');
+
+  if (settings.joyMode === 'dynamic') {
+    const local = clientToLocalPoint(e.clientX, e.clientY);
+    const baseSize = 126 * (settings.joySize / 100);
+    const half = baseSize / 2;
+    const zoneW = joyZone.clientWidth || view.w * 0.44;
+    const zoneH = joyZone.clientHeight || view.h * 0.78;
+    const left = clamp(local.x - half, 6, Math.max(6, zoneW - baseSize - 6));
+    const bottom = clamp((view.h - local.y) - half, 6, Math.max(6, zoneH - baseSize - 6));
+    joyBase.style.left = `${left}px`;
+    joyBase.style.bottom = `${bottom}px`;
+  }
+
+  const rect = joyBase.getBoundingClientRect();
+  touchInput.joyOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  updateJoystickFromPointer(e.clientX, e.clientY);
+});
+
+joyZone.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== touchInput.joyPointerId) return;
+  e.preventDefault();
+  updateJoystickFromPointer(e.clientX, e.clientY);
+});
+
+const endJoystick = (e) => {
+  if (e.pointerId !== touchInput.joyPointerId) return;
+  touchInput.joyPointerId = null;
+  touchInput.joyActive = false;
+  touchInput.joyVec.x = 0;
+  touchInput.joyVec.y = 0;
+  joyBase.classList.remove('active');
+  joyBase.style.left = '';
+  joyBase.style.bottom = '';
+  joyKnob.style.transform = 'translate(0px, 0px)';
+};
+joyZone.addEventListener('pointerup', endJoystick);
+joyZone.addEventListener('pointercancel', endJoystick);
+joyZone.addEventListener('lostpointercapture', endJoystick);
+
+const sprintBtn = $('sprintBtn');
+sprintBtn.addEventListener('pointerdown', (e) => {
+  if (app.mode !== 'play' || app.paused) return;
+  e.preventDefault();
+  sprintBtn.setPointerCapture(e.pointerId);
+  if (settings.sprintMode === 'toggle') {
+    touchInput.sprintToggled = !touchInput.sprintToggled;
+    sprintBtn.classList.toggle('active', touchInput.sprintToggled);
+  } else {
+    touchInput.sprintPointerId = e.pointerId;
+    touchInput.sprintHeld = true;
+    sprintBtn.classList.add('active');
+  }
+});
+const endSprint = (e) => {
+  if (settings.sprintMode !== 'hold' || e.pointerId !== touchInput.sprintPointerId) return;
+  touchInput.sprintPointerId = null;
+  touchInput.sprintHeld = false;
+  sprintBtn.classList.remove('active');
+};
+sprintBtn.addEventListener('pointerup', endSprint);
+sprintBtn.addEventListener('pointercancel', endSprint);
+sprintBtn.addEventListener('lostpointercapture', endSprint);
+
+function bindKickTouchButton(btn, key) {
+  const idProp = `${key}PointerId`;
+  const downProp = `${key}Down`;
+  const originProp = `${key}Origin`;
+  const aimProp = `${key}AimActive`;
+
+  btn.addEventListener('pointerdown', (e) => {
+    if (app.mode !== 'play' || app.paused) return;
+    e.preventDefault();
+    btn.setPointerCapture(e.pointerId);
+    touchInput[idProp] = e.pointerId;
+    touchInput[downProp] = true;
+    touchInput[originProp] = { x: e.clientX, y: e.clientY };
+    touchInput[aimProp] = false;
+    btn.classList.add('active');
+  });
+
+  btn.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== touchInput[idProp]) return;
+    e.preventDefault();
+    const dsx = e.clientX - touchInput[originProp].x;
+    const dsy = e.clientY - touchInput[originProp].y;
+    const { dx, dy } = screenDeltaToLocal(dsx, dsy);
+    if (Math.hypot(dx, dy) > 12) {
+      touchInput[aimProp] = true;
+      touchInput.aimAng = Math.atan2(dy, dx);
+      touchInput.hasAim = true;
+    }
+  });
+
+  const endKick = (e) => {
+    if (e.pointerId !== touchInput[idProp]) return;
+    touchInput[idProp] = null;
+    touchInput[downProp] = false;
+    touchInput[aimProp] = false;
+    btn.classList.remove('active');
+  };
+  btn.addEventListener('pointerup', endKick);
+  btn.addEventListener('pointercancel', endKick);
+  btn.addEventListener('lostpointercapture', endKick);
+}
+
+bindKickTouchButton($('shootBtn'), 'shoot');
+bindKickTouchButton($('passBtn'), 'pass');
+
+const tackleBtn = $('tackleBtn');
+tackleBtn.addEventListener('pointerdown', (e) => {
+  if (app.mode !== 'play' || app.paused) return;
+  e.preventDefault();
+  tackleBtn.setPointerCapture(e.pointerId);
+  input.tackleQueued = true;
+  tackleBtn.classList.add('active');
+});
+const endTackle = () => tackleBtn.classList.remove('active');
+tackleBtn.addEventListener('pointerup', endTackle);
+tackleBtn.addEventListener('pointercancel', endTackle);
+tackleBtn.addEventListener('lostpointercapture', endTackle);
+
+applyControlStyles();
+resize();
 
 /* ===================== 5. RENDERING ===================== */
 function fmtClock(t) {
@@ -1430,8 +1895,9 @@ function drawHUD(S, debug) {
   ctx.font = '500 11.5px Inter, system-ui, sans-serif';
   ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
   const fh = FORMATIONS[S.opts.formations[0]].name, fa = FORMATIONS[S.opts.formations[1]].name;
+  const suffix = touchInput.active ? '' : '   ·   Esc pause · B debug';
   ctx.fillText(
-    `${S.teamNames[0]} (${fh})  vs  ${S.teamNames[1]} (${fa})   ·   Offside ${S.opts.offside ? 'ON' : 'OFF'}   ·   Fouls ${S.opts.fouls ? 'ON' : 'OFF'}   ·   Esc pause · B debug`,
+    `${S.teamNames[0]} (${fh})  vs  ${S.teamNames[1]} (${fa})   ·   Offside ${S.opts.offside ? 'ON' : 'OFF'}   ·   Fouls ${S.opts.fouls ? 'ON' : 'OFF'}${suffix}`,
     CX, CFG.FY1 + 36,
   );
 
@@ -1441,7 +1907,10 @@ function drawHUD(S, debug) {
     ctx.fill();
     ctx.fillStyle = '#f8fafc';
     ctx.font = '600 12px Inter, system-ui, sans-serif';
-    ctx.fillText('Your restart — aim with mouse, hold & release Space (pass) or Click (shoot)', CX, CFG.FY1 - 17);
+    const prompt = touchInput.active
+      ? 'Your restart — aim with joystick, hold & release Shoot or Pass'
+      : 'Your restart — aim with mouse, hold & release Space (pass) or Click (shoot)';
+    ctx.fillText(prompt, CX, CFG.FY1 - 17);
   }
   if (debug) {
     ctx.textAlign = 'left';
@@ -1451,7 +1920,17 @@ function drawHUD(S, debug) {
   }
 }
 
-function drawReticle() {
+function drawReticle(S) {
+  if (touchInput.active) {
+    if (!S || !S.human) return;
+    const p = S.human;
+    const ax = p.x + Math.cos(p.aimAng) * 34;
+    const ay = p.y + Math.sin(p.aimAng) * 34;
+    ctx.strokeStyle = p.charging ? 'rgba(251, 191, 36, 0.9)' : 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(ax, ay, 4.5, 0, Math.PI * 2); ctx.stroke();
+    return;
+  }
   const m = input.mouse;
   ctx.strokeStyle = 'rgba(255,255,255,0.78)';
   ctx.lineWidth = 1.5;
@@ -1472,13 +1951,11 @@ function render(S, a, debug) {
   if (S.human && S.human.charging) drawTrajectory(S, S.human);
   drawPlayers(S, a, time, debug);
   drawBall(S, a);
-  drawReticle();
+  drawReticle(S);
   drawHUD(S, debug);
 }
 
 /* ===================== 6. MENU WIRING & MAIN LOOP ===================== */
-const $ = (id) => document.getElementById(id);
-const app = { S: null, mode: 'menu', paused: false, debug: false };
 const formationKeys = Object.keys(FORMATIONS);
 const KIT_SWATCHES = ['#e63946', '#3b82f6', '#f8fafc', '#10b981', '#eab308', '#8b5cf6', '#f97316', '#1e293b'];
 const menu = {
@@ -1497,6 +1974,73 @@ function bindSegGroup(id, onPick) {
     el.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
     onPick(btn.dataset.value);
   });
+}
+
+function setSegValue(id, value) {
+  const el = $(id);
+  el.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.value === String(value)));
+}
+
+function refreshControlVisibility() {
+  const showHud = app.mode === 'play' && !app.paused && !app.settingsOpen;
+  const showTouch = app.settingsOpen || (app.mode === 'play' && !app.paused && touchInput.active);
+  $('hudActions').classList.toggle('hidden', !showHud);
+  $('touchControls').classList.toggle('hidden', !showTouch);
+}
+
+function syncSettingsUI() {
+  $('optOpacity').value = settings.opacity;
+  $('valOpacity').textContent = `${settings.opacity}%`;
+  $('optJoySize').value = settings.joySize;
+  $('valJoySize').textContent = `${settings.joySize}%`;
+  $('optBtnSize').value = settings.btnSize;
+  $('valBtnSize').textContent = `${settings.btnSize}%`;
+  $('optMargin').value = settings.margin;
+  $('valMargin').textContent = `${settings.margin}px`;
+  $('optDeadzone').value = settings.deadzone;
+  $('valDeadzone').textContent = `${settings.deadzone}%`;
+
+  setSegValue('optTouchMode', settings.touchMode);
+  setSegValue('optJoyMode', settings.joyMode);
+  setSegValue('optSprintMode', settings.sprintMode);
+  $('optExtraBtns').checked = !!settings.extraBtns;
+  $('optAutoLandscape').checked = !!settings.autoLandscape;
+
+  const badge = $('deviceBadge');
+  const devLabel = view.isMobile ? 'MOBILE' : 'DESKTOP';
+  badge.textContent = settings.touchMode === 'auto'
+    ? `${devLabel} · AUTO`
+    : `${devLabel} · ${settings.touchMode.toUpperCase()}`;
+  badge.classList.toggle('you', touchInput.active);
+}
+
+function openSettings(returnTo) {
+  app.settingsReturnTo = returnTo;
+  app.settingsOpen = true;
+  if (returnTo === 'play') {
+    app.paused = true;
+    input.keys = {};
+    input.mouseDown = false;
+    resetTouchControls();
+  }
+  $('menu').classList.add('hidden');
+  $('pause').classList.add('hidden');
+  $('settings').classList.remove('hidden');
+  syncSettingsUI();
+  refreshControlVisibility();
+}
+
+function closeSettings() {
+  app.settingsOpen = false;
+  $('settings').classList.add('hidden');
+  if (app.settingsReturnTo === 'play') {
+    app.paused = false;
+  } else if (app.settingsReturnTo === 'pause') {
+    $('pause').classList.remove('hidden');
+  } else {
+    $('menu').classList.remove('hidden');
+  }
+  refreshControlVisibility();
 }
 
 function renderFormations(team) {
@@ -1583,10 +2127,71 @@ bindSegGroup('halfLength', (val) => {
   menu.halfMinutes = +val;
 });
 
+// Wire Settings controls
+function bindRangeSetting(inputId, valId, key, unit) {
+  $(inputId).addEventListener('input', (e) => {
+    settings[key] = +e.target.value;
+    $(valId).textContent = `${settings[key]}${unit}`;
+    applyControlStyles();
+    saveSettings();
+  });
+}
+
+bindRangeSetting('optOpacity', 'valOpacity', 'opacity', '%');
+bindRangeSetting('optJoySize', 'valJoySize', 'joySize', '%');
+bindRangeSetting('optBtnSize', 'valBtnSize', 'btnSize', '%');
+bindRangeSetting('optMargin', 'valMargin', 'margin', 'px');
+bindRangeSetting('optDeadzone', 'valDeadzone', 'deadzone', '%');
+
+bindSegGroup('optTouchMode', (val) => {
+  settings.touchMode = val;
+  saveSettings();
+  resize();
+  syncSettingsUI();
+});
+bindSegGroup('optJoyMode', (val) => {
+  settings.joyMode = val;
+  saveSettings();
+});
+bindSegGroup('optSprintMode', (val) => {
+  settings.sprintMode = val;
+  resetTouchControls();
+  saveSettings();
+});
+
+$('optExtraBtns').addEventListener('change', (e) => {
+  settings.extraBtns = e.target.checked;
+  applyControlStyles();
+  saveSettings();
+});
+
+$('optAutoLandscape').addEventListener('change', (e) => {
+  settings.autoLandscape = e.target.checked;
+  saveSettings();
+  resize();
+});
+
+$('resetSettingsBtn').addEventListener('click', () => {
+  settings = { ...DEFAULT_SETTINGS };
+  saveSettings();
+  applyControlStyles();
+  resize();
+  syncSettingsUI();
+});
+
+$('menuSettingsBtn').addEventListener('click', () => openSettings('menu'));
+$('pauseSettingsBtn').addEventListener('click', () => openSettings('pause'));
+$('mobileSettingsBtn').addEventListener('click', () => openSettings('play'));
+$('closeSettingsBtn').addEventListener('click', closeSettings);
+$('mobilePauseBtn').addEventListener('click', () => setPaused(true));
+
 refreshTeamCards();
 refreshRoles();
+syncSettingsUI();
+refreshControlVisibility();
 
 function startMatch() {
+  tryLockLandscape();
   const names = [
     $('homeName').value.trim() || 'Home',
     $('awayName').value.trim() || 'Away',
@@ -1603,25 +2208,39 @@ function startMatch() {
   });
   app.mode = 'play';
   app.paused = false;
+  app.settingsOpen = false;
   input.keys = {}; input.mouseDown = false; input.tackleQueued = false;
+  resetTouchControls();
+  if (app.S.human) {
+    touchInput.aimAng = app.S.human.dir;
+    touchInput.hasAim = true;
+  }
   $('menu').classList.add('hidden');
   $('pause').classList.add('hidden');
+  $('settings').classList.add('hidden');
   $('fulltime').classList.add('hidden');
+  refreshControlVisibility();
 }
 
 function toMenu() {
   app.S = null;
   app.mode = 'menu';
   app.paused = false;
+  app.settingsOpen = false;
+  resetTouchControls();
   $('pause').classList.add('hidden');
+  $('settings').classList.add('hidden');
   $('fulltime').classList.add('hidden');
   $('menu').classList.remove('hidden');
+  refreshControlVisibility();
 }
 
 function setPaused(v) {
   app.paused = v;
   $('pause').classList.toggle('hidden', !v);
   input.keys = {}; input.mouseDown = false;
+  resetTouchControls();
+  refreshControlVisibility();
 }
 
 $('startBtn').addEventListener('click', startMatch);
@@ -1632,6 +2251,7 @@ $('againBtn').addEventListener('click', toMenu);
 window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (app.settingsOpen && e.code === 'Escape') { closeSettings(); return; }
   if (app.mode === 'menu') {
     if (e.code === 'KeyQ') {
       menu.formations[0] = formationKeys[(formationKeys.indexOf(menu.formations[0]) + 1) % formationKeys.length];
@@ -1667,6 +2287,8 @@ function frame(now) {
 
     if (S.phase === 'fulltime' && S.phaseTimer > 1.5) {
       app.mode = 'fulltime';
+      resetTouchControls();
+      refreshControlVisibility();
       const [h, a] = S.score;
       const [hn, an] = S.teamNames;
       const result = h === a ? 'Draw' : h > a ? `${hn} wins!` : `${an} wins!`;
