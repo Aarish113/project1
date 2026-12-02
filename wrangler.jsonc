@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "football-5v5",
+  "name": "pitch5",
   "main": "src/index.js",
   "compatibility_date": "2025-10-01",
   "assets": {

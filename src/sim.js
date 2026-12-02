@@ -6,42 +6,42 @@
    3. Simulation, per-player normalized input & state serialization
    ===================================================================== */
 
-/* ===================== 1. CONFIG & FORMATIONS ===================== */
 export const CFG = {
-  W: 1200, H: 800,                         // logical world size
-  FX0: 60, FX1: 1140, FY0: 60, FY1: 740,   // pitch boundary lines
-  GOAL_HALF: 80, GOAL_DEPTH: 28, POST_R: 5,
-  BOX_DEPTH: 170, BOX_HALF: 200,           // penalty box
-  AREA_DEPTH: 60, AREA_HALF: 110,          // 6-yard area
+  W: 1760, H: 1160,                        // logical world size
+  FX0: 80, FX1: 1680, FY0: 80, FY1: 1080,  // 1600x1000 turf boundary lines
+  GOAL_HALF: 66, GOAL_DEPTH: 28, POST_R: 4.5,
+  BOX_DEPTH: 170, BOX_HALF: 190,
+  AREA_DEPTH: 60, AREA_HALF: 105,
   PEN_SPOT: 130, CENTER_R: 90,
 
-  DT: 1 / 60,                              // fixed simulation step
+  DT: 1 / 60,
 
-  PLAYER_R: 12, BALL_R: 6,
-  JOG: 150, SPRINT: 235, ACCEL: 7, DRIBBLE_MULT: 0.88,
-  STAMINA_MAX: 100, STAMINA_DRAIN: 20, STAMINA_REGEN: 9, STAMINA_RECOVER: 30,
+  PLAYER_R: 8.5, BALL_R: 4.5,
+  JOG: 145, SPRINT: 225, ACCEL: 7, DRIBBLE_MULT: 0.88,
+  STAMINA_MAX: 100, STAMINA_DRAIN: 20, STAMINA_REGEN: 9.5, STAMINA_RECOVER: 30,
 
   FRICTION: 0.985,                         // per 1/60 s, applied time-based
   POST_DAMP: 0.6,
-  CONTROL_EXTRA: 6, MAX_CONTROL_SPEED: 520, DRIBBLE_PULL: 14,
+  CONTROL_EXTRA: 6, MAX_CONTROL_SPEED: 580, DRIBBLE_PULL: 15,
 
-  PASS_MIN: 220, PASS_MAX: 820,
-  SHOT_MIN: 450, SHOT_MAX: 1150,
-  THROW_MAX: 480,
+  PASS_MIN: 260, PASS_MAX: 960,
+  SHOT_MIN: 520, SHOT_MAX: 1320,
+  THROW_MAX: 560,
   CHARGE_TIME: 0.9,
-  MAGNUS: 0.9, SPIN_DECAY: 0.985, MAX_SPIN: 0.7,
+  MAGNUS: 0.95, SPIN_DECAY: 0.985, MAX_SPIN: 0.7,
   KICK_COOLDOWN: 0.22,
 
-  TACKLE_SPEED: 330, TACKLE_TIME: 0.28, TACKLE_COOLDOWN: 1.0, STUN_TIME: 0.45,
-  GK_DIVE_SPEED: 380, GK_DIVE_TIME: 0.45, GK_REACH: 14,
+  TACKLE_SPEED: 380, TACKLE_TIME: 0.28, TACKLE_COOLDOWN: 1.0, STUN_TIME: 0.45,
+  GK_DIVE_SPEED: 430, GK_DIVE_TIME: 0.45, GK_REACH: 15,
 
   BOT_REACTION_MIN: 0.12, BOT_REACTION_MAX: 0.28,
-  SHOOT_RANGE: 340,
+  SHOOT_RANGE: 410,
   RESTART_DELAY: 1.0, GOAL_PAUSE: 2.2, HALFTIME_PAUSE: 3,
-  KEEP_AWAY: 75,
+  KEEP_AWAY: 105,
 
   COLORS: { home: '#e63946', away: '#3b82f6', homeGK: '#facc15', awayGK: '#22c55e' },
 };
+
 
 export const FW = CFG.FX1 - CFG.FX0;
 export const FH = CFG.FY1 - CFG.FY0;

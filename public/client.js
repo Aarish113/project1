@@ -12,14 +12,14 @@
 const CFG = {
   W: 1200, H: 800,
   FX0: 60, FX1: 1140, FY0: 60, FY1: 740,
-  GOAL_HALF: 80, GOAL_DEPTH: 28, POST_R: 5,
-  BOX_DEPTH: 170, BOX_HALF: 200,
-  AREA_DEPTH: 60, AREA_HALF: 110,
+  GOAL_HALF: 66, GOAL_DEPTH: 28, POST_R: 4.5,
+  BOX_DEPTH: 170, BOX_HALF: 190,
+  AREA_DEPTH: 60, AREA_HALF: 105,
   PEN_SPOT: 130, CENTER_R: 90,
 
   DT: 1 / 60,
 
-  PLAYER_R: 12, BALL_R: 6,
+  PLAYER_R: 8.5, BALL_R: 4.5,
   STAMINA_MAX: 100,
 
   FRICTION: 0.985,
@@ -182,63 +182,80 @@ const view = {
   isMobile: detectMobileDevice(),
   isLandscapeRotated: false,
 };
+let camInit = false;
 
-const input = {
-  keys: {},
-  mouse: { x: CX, y: CY },
-  screenMouse: null,
-  mouseDown: false,
-  tackleQueued: false,
-};
+function updateCamera(S, prevS, a, dt) {
+  const zBase = view.scale;
+  if (!S || app.mode !== 'play') {
+    view.zoom = 1;
+    view.camX = 0;
+    view.camY = 0;
+    camInit = false;
+    return;
+  }
 
-const touchInput = {
-  active: false,
-  joyPointerId: null,
-  joyOrigin: { x: 0, y: 0 },
-  joyVec: { x: 0, y: 0 },
-  joyActive: false,
-  aimAng: 0,
-  hasAim: false,
-  sprintPointerId: null,
-  sprintHeld: false,
-  sprintToggled: false,
-  shootPointerId: null,
-  shootDown: false,
-  shootOrigin: { x: 0, y: 0 },
-  shootAimActive: false,
-  passPointerId: null,
-  passDown: false,
-  passOrigin: { x: 0, y: 0 },
-  passAimActive: false,
-};
+  view.zoom = 1.6;
+  const z = zBase * view.zoom;
+  const halfVisW = (canvas.width / z) / 2;
+  const halfVisH = (canvas.height / z) / 2;
 
-function isTouchControlsEnabled() {
-  if (settings.touchMode === 'on') return true;
-  if (settings.touchMode === 'off') return false;
-  return view.isMobile;
+  const b = S.ball;
+  const prevB = prevS?.ball;
+  const bx = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.x, b.x, a) : b.x;
+  const by = (prevB && Math.hypot(b.y - prevB.y, b.y - prevB.y) < 160) ? lerp(prevB.y, b.y, a) : b.y;
+
+  const me = myPlayer(S);
+  let fx = bx;
+  let fy = by;
+
+  if (me) {
+    const idx = S.players.findIndex((p) => p.id === me.id);
+    const prevP = idx >= 0 ? prevS?.players?.[idx] : null;
+    const canInterp = prevP && prevP.id === me.id && Math.hypot(me.x - prevP.x, me.y - prevP.y) < 120;
+    const px = canInterp ? lerp(prevP.x, me.x, a) : me.x;
+    const py = canInterp ? lerp(prevP.y, me.y, a) : me.y;
+    fx = px * 0.8 + bx * 0.2;
+    fy = py * 0.8 + by * 0.2;
+  }
+
+  // Clamp focus so camera stays inside pitch bounds
+  const minFx = Math.min(CX, CFG.FX0 - 20 + halfVisW);
+  const maxFx = Math.max(CX, CFG.FX1 + 20 - halfVisW);
+  const minFy = Math.min(CY, CFG.FY0 - 20 + halfVisH);
+  const maxFy = Math.max(CY, CFG.FY1 + 20 - halfVisH);
+
+  fx = clamp(fx, minFx, maxFx);
+  fy = clamp(fy, minFy, maxFy);
+
+  if (!camInit) {
+    view.camX = fx;
+    view.camY = fy;
+    camInit = true;
+  } else {
+    const k = 1 - Math.exp(-9 * Math.min(0.05, Math.max(0.001, dt)));
+    view.camX = lerp(view.camX, fx, k);
+    view.camY = lerp(view.camY, fy, k);
+  }
 }
 
-function clientToLocalPoint(clientX, clientY) {
-  if (view.isLandscapeRotated) {
-    return { x: clientY, y: window.innerWidth - clientX };
+function getWorldTransform() {
+  const z = view.scale * view.zoom;
+  if (app.mode !== 'play' || view.zoom <= 1.001) {
+    return { z: view.scale, tx: view.ox, ty: view.oy };
   }
-  return { x: clientX, y: clientY };
-}
-
-function screenDeltaToLocal(dsx, dsy) {
-  if (view.isLandscapeRotated) {
-    return { dx: dsy, dy: -dsx };
-  }
-  return { dx: dsx, dy: dsy };
+  const tx = canvas.width / 2 - view.camX * z;
+  const ty = canvas.height / 2 - view.camY * z;
+  return { z, tx, ty };
 }
 
 function screenToWorld(clientX, clientY) {
   const local = clientToLocalPoint(clientX, clientY);
-  const sx = (local.x * view.dpr - view.ox) / view.scale;
-  const sy = (local.y * view.dpr - view.oy) / view.scale;
+  const px = local.x * view.dpr;
+  const py = local.y * view.dpr;
+  const { z, tx, ty } = getWorldTransform();
   return {
-    x: view.camX + sx / view.zoom,
-    y: view.camY + sy / view.zoom,
+    x: (px - tx) / z,
+    y: (py - ty) / z,
   };
 }
 
@@ -1065,20 +1082,45 @@ function drawReticle(S) {
   ctx.beginPath(); ctx.arc(m.x, m.y, 1.8, 0, Math.PI * 2); ctx.fill();
 }
 
+function drawReticle(S) {
+  const me = myPlayer(S);
+  if (!me) return;
+  if (touchInput.active) {
+    const ang = computeLocalAim(me);
+    const ax = me.x + Math.cos(ang) * 34;
+    const ay = me.y + Math.sin(ang) * 34;
+    ctx.strokeStyle = me.charging ? 'rgba(251, 191, 36, 0.9)' : 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(ax, ay, 4.5, 0, Math.PI * 2); ctx.stroke();
+    return;
+  }
+  const m = input.mouse;
+  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(m.x, m.y, 7, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.beginPath(); ctx.arc(m.x, m.y, 1.8, 0, Math.PI * 2); ctx.fill();
+}
+
 function render(S, prevS, a, debug) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#0a0f16';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const z = view.scale * view.zoom;
-  ctx.setTransform(z, 0, 0, z, view.ox - view.camX * z, view.oy - view.camY * z);
+
+  const { z, tx, ty } = getWorldTransform();
+  ctx.setTransform(z, 0, 0, z, tx, ty);
   drawPitch();
   if (!S) return;
+
   const time = performance.now() / 1000;
   const me = myPlayer(S);
   if (me && me.charging) drawTrajectory(S, me, computeLocalAim(me));
   drawPlayers(S, prevS, a, time, debug);
   drawBall(S, prevS, a);
   drawReticle(S);
+
+  // Draw HUD in screen space so it stays fixed on screen
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
   drawHUD(S, debug);
 }
 
