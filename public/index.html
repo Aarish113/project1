@@ -63,6 +63,182 @@
       </div>
     </div>
 
+    <!-- Black Preloader -->
+    <div id="preloader" class="overlay preloader-overlay" aria-live="polite">
+      <div class="preloader-box">
+        <div class="preloader-crest">5V5</div>
+        <p class="preloader-text">Warming up for a fresh match...</p>
+        <div class="preloader-track">
+          <div id="preloaderBar" class="preloader-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Device-Aware Glassmorphic Tutorial -->
+    <div id="tutorial" class="overlay tutorial-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle">
+      <div class="panel glass-panel tutorial-panel">
+        <div class="tutorial-head">
+          <div>
+            <span id="tutorialDeviceTag" class="team-badge you">CONTROLS</span>
+            <h1 id="tutorialTitle" class="tutorial-heading">Matchday Controls</h1>
+          </div>
+          <div class="tutorial-head-actions">
+            <button type="button" id="tutorialSettingsBtn" class="icon-pill-btn hidden">⚙ Touch Settings</button>
+            <button type="button" id="skipTutorialBtn" class="skip-btn">Skip Tutorial →</button>
+          </div>
+        </div>
+
+        <!-- Populated dynamically for Desktop or Mobile -->
+        <div id="tutorialCards" class="tutorial-grid"></div>
+
+        <div id="tutorialMobileNote" class="glass-note hidden">
+          <strong>Touch Tips:</strong> Drag the <strong>Joystick</strong> to move &amp; aim, drag <strong>Shoot</strong> to aim your shot, and move the stick while charging to bend the ball. Tune joystick mode, sprint behavior, button size, and opacity anytime in <strong>Touch Settings</strong>.
+        </div>
+
+        <div class="tutorial-footer">
+          <label class="toggle-item tutorial-remember" for="rememberSkipTutorial">
+            <span>Skip intro on future visits</span>
+            <input type="checkbox" id="rememberSkipTutorial" />
+          </label>
+          <button type="button" id="continueFromTutorialBtn" class="primary-btn tutorial-continue">
+            Continue to Room
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 1: Join / Create Room -->
+    <div id="roomScreen" class="overlay hidden">
+      <div class="panel glass-panel">
+        <div class="panel-head-row">
+          <h1>Join or Create Room</h1>
+          <span id="roomScreenBadge" class="team-badge you">LOBBY</span>
+        </div>
+
+        <label class="field-label" for="entryRoomInput">Room Name</label>
+        <div class="room-bar">
+          <input type="text" id="entryRoomInput" class="team-input room-input" maxlength="48" placeholder="e.g. sunday-5v5" autocomplete="off" />
+          <button type="button" id="randomRoomBtn" class="icon-pill-btn" title="Generate room name">🎲 Random</button>
+        </div>
+        <p id="roomStatusMsg" class="flow-status">Enter a room name to create a new match room or join an existing one.</p>
+
+        <div class="flow-actions-2col">
+          <button type="button" id="createRoomActionBtn" class="primary-btn">Create Room</button>
+          <button type="button" id="joinRoomActionBtn" class="secondary">Join Existing Room</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 2A: Room Customizer (Newly Created Room) -->
+    <div id="customizerScreen" class="overlay hidden">
+      <div class="panel glass-panel menu-panel">
+        <div class="panel-head-row">
+          <div>
+            <span class="team-badge you">NEW ROOM</span>
+            <h1 class="inline-title">Room Customizer · <span id="customizerRoomLabel">main</span></h1>
+          </div>
+          <button type="button" id="backToRoomsFromCustomBtn" class="icon-pill-btn">← Rooms</button>
+        </div>
+
+        <div class="teams-grid">
+          <div class="team-card is-you">
+            <div class="team-card-head">
+              <span class="team-side">Your Team Name</span>
+              <span class="team-badge you">HOME</span>
+            </div>
+            <input type="text" id="customTeamName" class="team-input" value="Home" maxlength="12" placeholder="Enter team name" autocomplete="off" />
+
+            <label class="sub-label" for="customFormationInput">Formation (Type or Pick)</label>
+            <input type="text" id="customFormationInput" class="team-input" value="1-2-1" maxlength="12" placeholder="e.g. 2-1-1 or 1-2-1" autocomplete="off" />
+            <div id="customFormationPresets" class="pill-group"></div>
+          </div>
+
+          <div class="team-card">
+            <div class="team-card-head">
+              <span class="team-side">Match &amp; Humans</span>
+              <span class="team-badge">5V5</span>
+            </div>
+            <label class="field-label" for="customPlayerName">Your Player Name</label>
+            <input type="text" id="customPlayerName" class="team-input" value="Player 1" maxlength="16" placeholder="Your name" autocomplete="off" />
+
+            <span class="field-label">Number of Human Users</span>
+            <div class="human-count-row">
+              <button type="button" id="decHumansBtn" class="icon-pill-btn">−</button>
+              <span id="humanCountVal" class="human-count-val">2 Humans</span>
+              <button type="button" id="incHumansBtn" class="icon-pill-btn">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="role-section">
+          <span class="field-label">Your Position &amp; Shirt #</span>
+          <div id="customPositionPills" class="pill-group role-pills"></div>
+        </div>
+
+        <button type="button" id="customToLineupBtn" class="primary-btn">Preview Pre-Match Lineup →</button>
+      </div>
+    </div>
+
+    <!-- Step 2B: Existing Room Quick Join (Player Name) -->
+    <div id="quickJoinScreen" class="overlay hidden">
+      <div class="panel glass-panel">
+        <div class="panel-head-row">
+          <div>
+            <span class="team-badge">EXISTING ROOM</span>
+            <h1 class="inline-title">Join Room · <span id="joinRoomLabel">main</span></h1>
+          </div>
+          <button type="button" id="backToRoomsFromJoinBtn" class="icon-pill-btn">← Rooms</button>
+        </div>
+
+        <label class="field-label" for="quickPlayerName">Enter Your Player Name</label>
+        <input type="text" id="quickPlayerName" class="team-input" maxlength="16" placeholder="Your name" autocomplete="off" />
+
+        <div class="role-section">
+          <span class="field-label">Pick Team &amp; Position</span>
+          <div id="quickTeamSeg" class="seg-group">
+            <button type="button" class="seg-btn active" data-value="0">Home</button>
+            <button type="button" class="seg-btn" data-value="1">Away</button>
+          </div>
+          <div id="quickRolePills" class="pill-group role-pills" style="margin-top: 8px;"></div>
+        </div>
+
+        <button type="button" id="quickToLineupBtn" class="primary-btn">Continue to Lineup →</button>
+      </div>
+    </div>
+
+    <!-- Step 3: Pre-Match Lineup -->
+    <div id="lineupScreen" class="overlay hidden">
+      <div class="panel glass-panel menu-panel">
+        <div class="panel-head-row">
+          <div>
+            <span class="team-badge you">PRE-MATCH LINEUP</span>
+            <h1 id="lineupMatchTitle" class="inline-title">Starting Lineups</h1>
+          </div>
+          <button type="button" id="backFromLineupBtn" class="icon-pill-btn">← Edit</button>
+        </div>
+
+        <div class="lineup-grid">
+          <div class="lineup-col">
+            <div class="lineup-col-head">
+              <span id="lineupHomeTitle">Home</span>
+              <span id="lineupHomeForm" class="team-badge">1-2-1</span>
+            </div>
+            <div id="lineupHomeList" class="lineup-list"></div>
+          </div>
+
+          <div class="lineup-col">
+            <div class="lineup-col-head">
+              <span id="lineupAwayTitle">Away</span>
+              <span id="lineupAwayForm" class="team-badge">2-2</span>
+            </div>
+            <div id="lineupAwayList" class="lineup-list"></div>
+          </div>
+        </div>
+
+        <button type="button" id="lineupStartGameBtn" class="primary-btn">Start Game</button>
+      </div>
+    </div>
+
     <!-- Pre-match menu -->
     <div id="menu" class="overlay">
       <div class="panel menu-panel">
@@ -271,13 +447,13 @@
 
     <!-- Full time -->
     <div id="fulltime" class="overlay hidden">
-      <div class="panel">
-        <h1>Full Time</h1>
+      <div class="panel glass-panel">
+        <h1>Full Time · Room Closed</h1>
         <p id="ftScore" class="ft-score"></p>
-        <button id="againBtn" class="primary-btn">Back to Menu</button>
+        <p class="flow-status">This room has been invalidated after full time to prevent match loops.</p>
+        <button id="againBtn" class="primary-btn">Create New Room</button>
       </div>
     </div>
-  </div>
 
   <script src="client.js"></script>
 </body>

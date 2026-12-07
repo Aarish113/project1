@@ -194,7 +194,10 @@ function updateCamera(S, prevS, a, dt) {
     return;
   }
 
-  view.zoom = 1.6;
+  const me = myPlayer(S);
+  const chargingShot = !!(me && me.charging === 'shot');
+  view.zoom = chargingShot ? 1.45 : 1.6;
+
   const z = zBase * view.zoom;
   const halfVisW = (canvas.width / z) / 2;
   const halfVisH = (canvas.height / z) / 2;
@@ -204,7 +207,6 @@ function updateCamera(S, prevS, a, dt) {
   const bx = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.x, b.x, a) : b.x;
   const by = (prevB && Math.hypot(b.y - prevB.y, b.y - prevB.y) < 160) ? lerp(prevB.y, b.y, a) : b.y;
 
-  const me = myPlayer(S);
   let fx = bx;
   let fy = by;
 
@@ -214,11 +216,23 @@ function updateCamera(S, prevS, a, dt) {
     const canInterp = prevP && prevP.id === me.id && Math.hypot(me.x - prevP.x, me.y - prevP.y) < 120;
     const px = canInterp ? lerp(prevP.x, me.x, a) : me.x;
     const py = canInterp ? lerp(prevP.y, me.y, a) : me.y;
+
     fx = px * 0.8 + bx * 0.2;
     fy = py * 0.8 + by * 0.2;
+
+    if (chargingShot) {
+      const aimAng = computeLocalAim(me);
+      const goalX = Math.cos(aimAng) >= 0 ? CFG.FX1 : CFG.FX0;
+      const aimX = px + Math.cos(aimAng) * 140;
+      const aimY = py + Math.sin(aimAng) * 90;
+      const panX = lerp(aimX, goalX, 0.35);
+      const panY = clamp(aimY, CY - CFG.GOAL_HALF * 1.4, CY + CFG.GOAL_HALF * 1.4);
+
+      fx = lerp(fx, panX, 0.45);
+      fy = lerp(fy, panY, 0.45);
+    }
   }
 
-  // Clamp focus so camera stays inside pitch bounds
   const minFx = Math.min(CX, CFG.FX0 - 20 + halfVisW);
   const maxFx = Math.max(CX, CFG.FX1 + 20 - halfVisW);
   const minFy = Math.min(CY, CFG.FY0 - 20 + halfVisH);
@@ -278,6 +292,61 @@ function applyControlStyles() {
   root.style.setProperty('--btn-scale', (settings.btnSize / 100).toFixed(2));
   root.style.setProperty('--ctrl-margin', `${settings.margin}px`);
   $('extraButtons').classList.toggle('hidden', !settings.extraBtns);
+}
+
+const input = {
+  keys: {},
+  mouse: { x: CX, y: CY },
+  screenMouse: null,
+  mouseDown: false,
+  tackleQueued: false,
+};
+
+const touchInput = {
+  active: false,
+  joyPointerId: null,
+  joyOrigin: { x: 0, y: 0 },
+  joyVec: { x: 0, y: 0 },
+  joyActive: false,
+  sprintPointerId: null,
+  sprintHeld: false,
+  sprintToggled: false,
+  shootPointerId: null,
+  shootDown: false,
+  shootOrigin: { x: 0, y: 0 },
+  shootAimActive: false,
+  passPointerId: null,
+  passDown: false,
+  passOrigin: { x: 0, y: 0 },
+  passAimActive: false,
+  aimAng: 0,
+  hasAim: false,
+};
+
+function isTouchControlsEnabled() {
+  if (settings.touchMode === 'on') return true;
+  if (settings.touchMode === 'off') return false;
+  return !!view.isMobile;
+}
+
+function clientToLocalPoint(clientX, clientY) {
+  if (!view.isLandscapeRotated) {
+    return { x: clientX, y: clientY };
+  }
+  return {
+    x: clientY,
+    y: window.innerWidth - clientX,
+  };
+}
+
+function screenDeltaToLocal(dx, dy) {
+  if (!view.isLandscapeRotated) {
+    return { dx, dy };
+  }
+  return {
+    dx: dy,
+    dy: -dx,
+  };
 }
 
 function resize() {
@@ -1062,25 +1131,6 @@ function drawHUD(S, debug) {
   }
 }
 
-function drawReticle(S) {
-  const me = myPlayer(S);
-  if (!me) return;
-  if (touchInput.active) {
-    const ang = computeLocalAim(me);
-    const ax = me.x + Math.cos(ang) * 34;
-    const ay = me.y + Math.sin(ang) * 34;
-    ctx.strokeStyle = me.charging ? 'rgba(251, 191, 36, 0.9)' : 'rgba(255, 255, 255, 0.55)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(ax, ay, 4.5, 0, Math.PI * 2); ctx.stroke();
-    return;
-  }
-  const m = input.mouse;
-  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(m.x, m.y, 7, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.beginPath(); ctx.arc(m.x, m.y, 1.8, 0, Math.PI * 2); ctx.fill();
-}
 
 function drawReticle(S) {
   const me = myPlayer(S);
@@ -1467,7 +1517,7 @@ $('copyRoomBtn').addEventListener('click', async () => {
   }
 });
 
-function showMenuView() {
+function showMenuView(forceLegacyMenu = false) {
   app.S = null;
   net.prevSnap = null;
   net.currSnap = null;
@@ -1478,7 +1528,14 @@ function showMenuView() {
   $('pause').classList.add('hidden');
   $('settings').classList.add('hidden');
   $('fulltime').classList.add('hidden');
-  $('menu').classList.remove('hidden');
+  if (forceLegacyMenu) {
+    ['roomScreen', 'customizerScreen', 'quickJoinScreen', 'lineupScreen'].forEach((id) => {
+      $(id)?.classList.add('hidden');
+    });
+    $('menu').classList.remove('hidden');
+  } else {
+    $('menu').classList.add('hidden');
+  }
   refreshControlVisibility();
 }
 
@@ -1499,8 +1556,9 @@ function showPlayView(snapshot) {
       touchInput.hasAim = true;
     }
   }
-  $('menu').classList.add('hidden');
-  $('fulltime').classList.add('hidden');
+  ['menu', 'fulltime', 'roomScreen', 'customizerScreen', 'quickJoinScreen', 'lineupScreen'].forEach((id) => {
+    $(id)?.classList.add('hidden');
+  });
   if (!app.paused && !app.settingsOpen) {
     $('pause').classList.add('hidden');
     $('settings').classList.add('hidden');
@@ -1651,8 +1709,15 @@ function applyRoomState(rs) {
   refreshTeamCards();
   refreshRoles();
 
+  const inCustomizerOrJoin = !['customizerScreen', 'quickJoinScreen', 'lineupScreen'].every(
+    (id) => $(id)?.classList.contains('hidden')
+  );
+
   if (rs.mode === 'menu') {
-    showMenuView();
+    $('menu').classList.add('hidden');
+    if (!$('lineupScreen').classList.contains('hidden')) {
+      renderPreMatchLineup();
+    }
   } else if (rs.mode === 'play') {
     showPlayView(null);
   } else if (rs.mode === 'fulltime') {
@@ -1766,7 +1831,12 @@ refreshControlVisibility();
 $('roomInput').value = net.roomId;
 connectRoom(net.roomId);
 
+let lastFrameNow = performance.now();
+
 function frame(now) {
+  const dt = (now - lastFrameNow) / 1000;
+  lastFrameNow = now;
+
   updateMouseWorld();
   maybeSendInput(now);
 
@@ -1775,7 +1845,723 @@ function frame(now) {
     ? clamp((now - net.snapTime) / Math.max(16, net.snapInterval), 0, 1)
     : 1;
 
+  updateCamera(S, net.prevSnap, a, dt);
   render(S, net.prevSnap, a, app.debug);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+/* ===================== 7. PRELOADER & GLASSMORPHIC TUTORIAL ===================== */
+const SKIP_TUTORIAL_KEY = 'football5v5_skip_tutorial_v1';
+
+const DESKTOP_CONTROL_CARDS = [
+  {
+    badge: 'WASD',
+    tone: '',
+    title: 'Move Player',
+    desc: 'Jog & dribble in 8 directions across the pitch.',
+    meta: 'Also curves shots while charging',
+    diagram: `
+      <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+        <circle cx="42" cy="22" r="10" fill="rgba(16,185,129,0.25)" stroke="#34d399" stroke-width="1.5"/>
+        <path d="M56 22 H134" stroke="rgba(248,250,252,0.65)" stroke-width="2" stroke-dasharray="4 3"/>
+        <path d="M128 16 L136 22 L128 28" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`,
+  },
+  {
+    badge: 'SHIFT',
+    tone: 'accent-emerald',
+    title: 'Sprint Burst',
+    desc: 'Boost speed to chase loose balls or beat defenders.',
+    meta: 'Drains stamina bar under player',
+    diagram: `
+      <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+        <path d="M24 14 H104 M36 22 H126 M20 30 H96" stroke="#34d399" stroke-width="2" stroke-linecap="round"/>
+        <path d="M138 14 L152 22 L138 30" stroke="#6ee7b7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`,
+  },
+  {
+    badge: 'SPACE',
+    tone: 'accent-blue',
+    title: 'Pass & Through-Ball',
+    desc: 'Hold to power up a pass, then release toward teammates.',
+    meta: 'Aim with mouse cursor',
+    diagram: `
+      <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+        <circle cx="34" cy="28" r="7" fill="#93c5fd"/>
+        <path d="M44 26 Q92 10 142 22" stroke="#93c5fd" stroke-width="2" stroke-dasharray="3 3"/>
+        <circle cx="148" cy="22" r="7" stroke="#93c5fd" stroke-width="1.8"/>
+      </svg>`,
+  },
+  {
+    badge: 'AIM + CLICK',
+    tone: 'accent-amber',
+    title: 'Shoot & Curve',
+    desc: 'Move mouse to aim, hold Left Click to charge power.',
+    meta: 'Tap WASD while charging for spin',
+    diagram: `
+      <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+        <circle cx="32" cy="32" r="6" fill="#fbbf24"/>
+        <path d="M38 30 Q92 6 152 16" stroke="#fbbf24" stroke-width="2.2"/>
+        <rect x="148" y="8" width="12" height="28" rx="2" stroke="rgba(248,250,252,0.75)" stroke-width="1.5"/>
+      </svg>`,
+  },
+  {
+    badge: 'E KEY',
+    tone: '',
+    title: 'Tackle / GK Dive',
+    desc: 'Lunge to win possession or dive across goal as keeper.',
+    meta: 'Respects fouls & box rules',
+    diagram: `
+      <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+        <line x1="28" y1="30" x2="112" y2="18" stroke="#f87171" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="132" cy="16" r="6" stroke="#f8fafc" stroke-width="1.6"/>
+      </svg>`,
+  },
+  {
+    badge: 'Q / ESC',
+    tone: '',
+    title: 'Formation & Pause',
+    desc: 'Cycle Home formation with Q in setup; press Esc to pause.',
+    meta: 'B toggles debug overlay in match',
+    diagram: `
+      <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+        <circle cx="52" cy="22" r="5" fill="#cbd5e1"/>
+        <circle cx="92" cy="12" r="5" fill="#cbd5e1"/>
+        <circle cx="92" cy="32" r="5" fill="#cbd5e1"/>
+        <circle cx="132" cy="22" r="5" fill="#34d399"/>
+      </svg>`,
+  },
+];
+
+function buildMobileControlCards() {
+  return [
+    {
+      badge: 'JOYSTICK',
+      tone: 'accent-emerald',
+      title: 'Virtual Stick',
+      desc: 'Drag left zone to move & aim; move while charging to curve.',
+      meta: `Mode: ${settings.joyMode.toUpperCase()} · Deadzone: ${settings.deadzone}%`,
+      diagram: `
+        <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+          <circle cx="54" cy="22" r="16" stroke="rgba(255,255,255,0.45)" stroke-width="1.5"/>
+          <circle cx="64" cy="16" r="7" fill="rgba(52,211,153,0.45)" stroke="#6ee7b7" stroke-width="1.5"/>
+          <path d="M96 22 H148" stroke="rgba(255,255,255,0.35)" stroke-width="1.5" stroke-dasharray="3 3"/>
+        </svg>`,
+    },
+    {
+      badge: '⚡ SPRINT',
+      tone: 'accent-emerald',
+      title: 'Sprint Button',
+      desc: 'Boosts player pace when stamina has energy.',
+      meta: `Behavior: ${settings.sprintMode.toUpperCase()}`,
+      diagram: `
+        <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+          <circle cx="90" cy="22" r="15" fill="rgba(16,185,129,0.22)" stroke="#34d399" stroke-width="1.8"/>
+          <path d="M93 12 L84 23 H91 L87 32 L98 20 H91 Z" fill="#6ee7b7"/>
+        </svg>`,
+    },
+    {
+      badge: '⚽ SHOOT',
+      tone: 'accent-amber',
+      title: 'Shoot & Drag Aim',
+      desc: 'Hold to charge power, drag to aim, release to strike.',
+      meta: `Size: ${settings.btnSize}% · Opacity: ${settings.opacity}%`,
+      diagram: `
+        <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+          <circle cx="72" cy="22" r="15" fill="rgba(245,158,11,0.25)" stroke="#fbbf24" stroke-width="1.8"/>
+          <path d="M94 22 H136" stroke="#fbbf24" stroke-width="2" stroke-dasharray="3 2"/>
+          <circle cx="142" cy="22" r="5" stroke="#fde68a" stroke-width="1.6"/>
+        </svg>`,
+    },
+    {
+      badge: 'PASS',
+      tone: 'accent-blue',
+      title: 'Pass Button',
+      desc: 'Hold & release to pass or drag slightly to aim.',
+      meta: settings.extraBtns ? 'Extra buttons: ENABLED' : 'Hidden (enable in Settings)',
+      diagram: `
+        <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+          <circle cx="90" cy="22" r="14" fill="rgba(59,130,246,0.22)" stroke="#93c5fd" stroke-width="1.8"/>
+          <circle cx="90" cy="22" r="5" fill="#bfdbfe"/>
+        </svg>`,
+    },
+    {
+      badge: 'TACKLE',
+      tone: '',
+      title: 'Tackle / Dive',
+      desc: 'Tap to slide-tackle opponents or dive as goalkeeper.',
+      meta: `Edge spacing: ${settings.margin}px`,
+      diagram: `
+        <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+          <circle cx="90" cy="22" r="14" fill="rgba(239,68,68,0.2)" stroke="#f87171" stroke-width="1.8"/>
+          <path d="M81 27 L99 17" stroke="#fca5a5" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>`,
+    },
+    {
+      badge: 'AUTO LANDSCAPE',
+      tone: '',
+      title: 'Screen & Touch Tuning',
+      desc: 'Rotates portrait phones for wider pitch visibility.',
+      meta: `Auto Landscape: ${settings.autoLandscape ? 'ON' : 'OFF'}`,
+      diagram: `
+        <svg class="key-diagram" viewBox="0 0 180 44" fill="none">
+          <rect x="64" y="9" width="52" height="26" rx="4" stroke="#34d399" stroke-width="1.6"/>
+          <path d="M44 16 A14 14 0 0 1 56 10" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>`,
+    },
+  ];
+}
+
+function renderTutorialForDevice() {
+  const isMobileLike = !!(touchInput.active || view.isMobile);
+  const tag = $('tutorialDeviceTag');
+  const title = $('tutorialTitle');
+  const grid = $('tutorialCards');
+  const note = $('tutorialMobileNote');
+  const settingsBtn = $('tutorialSettingsBtn');
+
+  if (isMobileLike) {
+    tag.textContent = 'MOBILE · VIRTUAL CONTROLS';
+    title.textContent = 'Touch Controls & Layout';
+    note.classList.remove('hidden');
+    settingsBtn.classList.remove('hidden');
+  } else {
+    tag.textContent = 'LAPTOP / DESKTOP · KEYBOARD & MOUSE';
+    title.textContent = 'Key Functions & Match Moves';
+    note.classList.add('hidden');
+    settingsBtn.classList.add('hidden');
+  }
+
+  const cards = isMobileLike ? buildMobileControlCards() : DESKTOP_CONTROL_CARDS;
+  grid.innerHTML = cards.map((c) => `
+    <div class="glass-key-card">
+      <div class="glass-key-top">
+        <span class="glass-key-title">${c.title}</span>
+        <span class="keycap-pill ${c.tone}">${c.badge}</span>
+      </div>
+      ${c.diagram}
+      <p class="glass-key-desc">${c.desc}</p>
+      <span class="glass-key-meta">${c.meta}</span>
+    </div>
+  `).join('');
+}
+
+function fadeTransitionOverlay(hideEl, showEl, onShown) {
+  if (hideEl && !hideEl.classList.contains('hidden')) {
+    hideEl.classList.add('is-fading-out');
+    setTimeout(() => {
+      hideEl.classList.add('hidden');
+      hideEl.classList.remove('is-fading-out');
+    }, 320);
+  }
+  if (showEl) {
+    showEl.classList.add('is-fading-out');
+    showEl.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        showEl.classList.remove('is-fading-out');
+        if (typeof onShown === 'function') onShown();
+      });
+    });
+  } else if (typeof onShown === 'function') {
+    onShown();
+  }
+}
+
+/* ===================== 8. ROOM FLOW, CUSTOMIZER, LINEUP & EXPIRATION ===================== */
+const flowState = {
+  roomName: sanitizeRoomId(new URLSearchParams(window.location.search).get('room') || 'main'),
+  isNewRoom: false,
+  expiredRooms: new Set(),
+  playerName: 'Player 1',
+  maxHumans: 2,
+  selectedTeam: 0,
+  selectedSlot: 4,
+};
+
+function setRoomStatus(msg, isError = false) {
+  const el = $('roomStatusMsg');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle('error', !!isError);
+}
+
+function generateRoomCode() {
+  const words = ['pitch', 'cup', 'derby', 'strike', 'turf', 'arena'];
+  const w = words[Math.floor(Math.random() * words.length)];
+  const n = Math.floor(100 + Math.random() * 900);
+  return `${w}-${n}`;
+}
+
+function hideAllFlowScreens() {
+  ['tutorial', 'roomScreen', 'customizerScreen', 'quickJoinScreen', 'lineupScreen', 'menu', 'fulltime'].forEach((id) => {
+    $(id)?.classList.add('hidden');
+  });
+}
+
+function openRoomScreen(prefillMsg = '') {
+  hideAllFlowScreens();
+  $('entryRoomInput').value = flowState.roomName;
+  if (prefillMsg) setRoomStatus(prefillMsg, true);
+  fadeTransitionOverlay(null, $('roomScreen'));
+}
+
+function enterRoomFlow() {
+  openRoomScreen();
+}
+
+function ensureFormationEntry(rawStr) {
+  const cleaned = String(rawStr || '').trim().replace(/\s+/g, '');
+  if (FORMATIONS[cleaned]) {
+    menu.formations[0] = cleaned;
+    return cleaned;
+  }
+  const parts = cleaned.split('-').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
+  if (parts.length >= 2 && parts.length <= 4) {
+    const sum = parts.reduce((a, b) => a + b, 0);
+    const outfieldCount = sum === 5 && parts[0] === 1 ? sum - 1 : sum;
+    if (outfieldCount === 4) {
+      const roles = ['DEF', 'LM', 'RM', 'ST'];
+      const slots = [{ role: 'GK', x: 0.03, y: 0.5 }];
+      let idx = 0;
+      const lines = parts.length === 4 && sum === 5 ? parts.slice(1) : parts;
+      lines.forEach((countInLine, lineIdx) => {
+        const tx = 0.24 + (lineIdx / Math.max(1, lines.length - 1)) * 0.48;
+        for (let j = 0; j < countInLine && idx < 4; j++) {
+          const ty = countInLine === 1 ? 0.5 : 0.2 + (j / (countInLine - 1)) * 0.6;
+          slots.push({ role: roles[idx] || 'MID', x: tx, y: ty });
+          idx++;
+        }
+      });
+      if (slots.length === 5) {
+        FORMATIONS[cleaned] = { name: cleaned, slots };
+        menu.formations[0] = cleaned;
+        return cleaned;
+      }
+    }
+  }
+  return null;
+}
+
+function renderCustomizerUI() {
+  $('customizerRoomLabel').textContent = flowState.roomName;
+  $('customTeamName').value = $('homeName').value || 'Home';
+  $('customFormationInput').value = menu.formations[0];
+  $('customPlayerName').value = flowState.playerName;
+  $('humanCountVal').textContent = `${flowState.maxHumans} Human${flowState.maxHumans > 1 ? 's' : ''}`;
+
+  const presets = Object.keys(FORMATIONS);
+  $('customFormationPresets').innerHTML = presets
+    .map((k) => `<button type="button" class="pill-btn${menu.formations[0] === k ? ' active' : ''}" data-form="${k}">${k}</button>`)
+    .join('');
+
+  const slots = (FORMATIONS[menu.formations[0]] || FORMATIONS['1-2-1']).slots;
+  $('customPositionPills').innerHTML = slots
+    .map((s, i) => `<button type="button" class="pill-btn${flowState.selectedSlot === i ? ' active' : ''}" data-slot="${i}">#${SHIRT_NUMBERS[i]} ${s.role}</button>`)
+    .join('');
+}
+
+function renderQuickJoinUI() {
+  $('joinRoomLabel').textContent = flowState.roomName;
+  $('quickPlayerName').value = flowState.playerName;
+  setSegValue('quickTeamSeg', flowState.selectedTeam);
+  const fKey = menu.formations[flowState.selectedTeam] || '1-2-1';
+  const slots = (FORMATIONS[fKey] || FORMATIONS['1-2-1']).slots;
+  $('quickRolePills').innerHTML = slots
+    .map((s, i) => {
+      const taken = !!(slotOwner(flowState.selectedTeam, i) && slotOwner(flowState.selectedTeam, i).clientId !== net.clientId);
+      const cls = `pill-btn${flowState.selectedSlot === i ? ' active' : ''}${taken ? ' taken' : ''}`;
+      return `<button type="button" class="${cls}" data-slot="${i}"${taken ? ' disabled' : ''}>#${SHIRT_NUMBERS[i]} ${s.role}</button>`;
+    })
+    .join('');
+}
+
+function renderPreMatchLineup() {
+  const hn = $('homeName').value.trim() || 'Home';
+  const an = $('awayName').value.trim() || 'Away';
+  $('lineupMatchTitle').textContent = `${hn} vs ${an}`;
+  $('lineupHomeTitle').textContent = hn;
+  $('lineupAwayTitle').textContent = an;
+  $('lineupHomeForm').textContent = menu.formations[0];
+  $('lineupAwayForm').textContent = menu.formations[1];
+
+  const roster = net.roomState?.clients?.length
+    ? net.roomState.clients
+    : [{
+        clientId: net.clientId || 'local',
+        playerName: flowState.playerName,
+        shirtNumber: SHIRT_NUMBERS[flowState.selectedSlot] || 9,
+        team: flowState.selectedTeam,
+        slot: flowState.selectedSlot,
+      }];
+
+  const buildCol = (teamIdx) => {
+    const fKey = menu.formations[teamIdx] || '1-2-1';
+    const slots = (FORMATIONS[fKey] || FORMATIONS['1-2-1']).slots;
+    const humans = roster.filter((c) => c.team === teamIdx);
+    if (!humans.length) {
+      return '<div class="lineup-row"><span class="lineup-role">CPU Controlled</span></div>';
+    }
+    return humans.map((c) => {
+      const roleName = slots[c.slot]?.role || 'PL';
+      const isMe = c.clientId === net.clientId || (!net.clientId && c.playerName === flowState.playerName);
+      return `
+        <div class="lineup-row${isMe ? ' is-me' : ''}">
+          <span class="lineup-num">#${c.shirtNumber}</span>
+          <span class="lineup-name">${c.playerName}</span>
+          <span class="lineup-role">${roleName}${isMe ? ' · YOU' : ''}</span>
+        </div>`;
+    }).join('');
+  };
+
+  $('lineupHomeList').innerHTML = buildCol(0);
+  $('lineupAwayList').innerHTML = buildCol(1);
+}
+
+async function checkRoomStatus(roomId) {
+  if (flowState.expiredRooms.has(roomId)) {
+    return { exists: true, expired: true };
+  }
+  try {
+    const res = await fetch(`/api/room?room=${encodeURIComponent(roomId)}`);
+    if (res.ok) return await res.json();
+  } catch (_) {}
+  return { exists: false, expired: false };
+}
+
+function connectRoomWithIntent(roomId, intent = 'join') {
+  const cleaned = sanitizeRoomId(roomId);
+  if (flowState.expiredRooms.has(cleaned)) {
+    setRoomStatus(`Room "${cleaned}" has already ended and is invalid.`, true);
+    return;
+  }
+
+  if (net.reconnectTimer) {
+    clearTimeout(net.reconnectTimer);
+    net.reconnectTimer = null;
+  }
+  if (net.ws) {
+    const old = net.ws;
+    net.ws = null;
+    old.onclose = null;
+    old.onerror = null;
+    old.onmessage = null;
+    try { old.close(); } catch (_) {}
+  }
+
+  flowState.roomName = cleaned;
+  net.roomId = cleaned;
+  net.connected = false;
+  net.clientId = null;
+  net.roomState = null;
+  net.prevSnap = null;
+  net.currSnap = null;
+  updateConnectionBadge();
+
+  const urlObj = new URL(window.location.href);
+  urlObj.searchParams.set('room', net.roomId);
+  window.history.replaceState(null, '', urlObj.toString());
+
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${proto}//${window.location.host}/ws?room=${encodeURIComponent(net.roomId)}&intent=${intent}`;
+  const ws = new WebSocket(wsUrl);
+  net.ws = ws;
+
+  ws.onopen = () => {
+    if (net.ws !== ws) return;
+    net.connected = true;
+    updateConnectionBadge();
+    sendNet({
+      type: 'set_profile',
+      playerName: flowState.playerName,
+      shirtNumber: SHIRT_NUMBERS[flowState.selectedSlot] || 9,
+    });
+    if (intent === 'create') {
+      sendNet({
+        type: 'update_setup',
+        setup: { ...collectSetup(), maxHumans: flowState.maxHumans },
+      });
+    }
+  };
+
+  ws.onmessage = (ev) => {
+    if (net.ws !== ws) return;
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'room_expired') {
+      flowState.expiredRooms.add(msg.roomId || net.roomId);
+      if (net.reconnectTimer) clearTimeout(net.reconnectTimer);
+      try { ws.close(); } catch (_) {}
+      showFulltimeView();
+      return;
+    }
+
+    switch (msg.type) {
+      case 'welcome':
+        net.clientId = msg.clientId;
+        if (msg.roomState?.expired) {
+          flowState.expiredRooms.add(net.roomId);
+          showFulltimeView();
+          return;
+        }
+        if (msg.snapshot) applySnapshot(msg.snapshot);
+        if (msg.roomState) applyRoomState(msg.roomState);
+        if (msg.roomState?.mode === 'play' && msg.snapshot) {
+          showPlayView(msg.snapshot);
+        }
+        break;
+      case 'room_state':
+        if (msg.roomState?.expired) {
+          flowState.expiredRooms.add(net.roomId);
+          showFulltimeView();
+          return;
+        }
+        applyRoomState(msg.roomState);
+        if (!$('lineupScreen').classList.contains('hidden')) {
+          renderPreMatchLineup();
+        }
+        break;
+      case 'match_started':
+        net.prevSnap = null;
+        net.currSnap = null;
+        if (msg.snapshot) applySnapshot(msg.snapshot);
+        if (msg.roomState) applyRoomState(msg.roomState);
+        showPlayView(msg.snapshot);
+        break;
+      case 'state':
+        if (msg.snapshot) applySnapshot(msg.snapshot);
+        break;
+      case 'slot_rejected':
+        refreshRoles();
+        break;
+    }
+  };
+
+  ws.onclose = (ev) => {
+    if (net.ws !== ws) return;
+    net.connected = false;
+    updateConnectionBadge();
+    if (flowState.expiredRooms.has(net.roomId) || ev.code === 4410) {
+      return;
+    }
+    net.reconnectTimer = setTimeout(() => connectRoomWithIntent(net.roomId, 'join'), 1500);
+  };
+}
+
+$('randomRoomBtn')?.addEventListener('click', () => {
+  $('entryRoomInput').value = generateRoomCode();
+  setRoomStatus('Generated a fresh room name.');
+});
+
+$('createRoomActionBtn')?.addEventListener('click', async () => {
+  const candidate = sanitizeRoomId($('entryRoomInput').value);
+  $('entryRoomInput').value = candidate;
+  const info = await checkRoomStatus(candidate);
+  if (info.expired) {
+    setRoomStatus(`"${candidate}" is invalid because its match already finished. Pick another name.`, true);
+    return;
+  }
+  if (info.exists) {
+    setRoomStatus(`"${candidate}" already exists. Use "Join Existing Room" or pick a new name.`, true);
+    return;
+  }
+  flowState.isNewRoom = true;
+  flowState.roomName = candidate;
+  connectRoomWithIntent(candidate, 'create');
+  renderCustomizerUI();
+  fadeTransitionOverlay($('roomScreen'), $('customizerScreen'));
+});
+
+$('joinRoomActionBtn')?.addEventListener('click', async () => {
+  const candidate = sanitizeRoomId($('entryRoomInput').value);
+  $('entryRoomInput').value = candidate;
+  const info = await checkRoomStatus(candidate);
+  if (info.expired) {
+    setRoomStatus(`"${candidate}" is expired and can no longer be joined.`, true);
+    return;
+  }
+  if (!info.exists) {
+    setRoomStatus(`Room "${candidate}" was not found. Click "Create Room" to start it.`, true);
+    return;
+  }
+  flowState.isNewRoom = false;
+  flowState.roomName = candidate;
+  connectRoomWithIntent(candidate, 'join');
+  renderQuickJoinUI();
+  fadeTransitionOverlay($('roomScreen'), $('quickJoinScreen'));
+});
+
+$('decHumansBtn')?.addEventListener('click', () => {
+  flowState.maxHumans = Math.max(1, flowState.maxHumans - 1);
+  $('humanCountVal').textContent = `${flowState.maxHumans} Human${flowState.maxHumans > 1 ? 's' : ''}`;
+});
+
+$('incHumansBtn')?.addEventListener('click', () => {
+  flowState.maxHumans = Math.min(10, flowState.maxHumans + 1);
+  $('humanCountVal').textContent = `${flowState.maxHumans} Human${flowState.maxHumans > 1 ? 's' : ''}`;
+});
+
+$('customFormationPresets')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.pill-btn');
+  if (!btn) return;
+  menu.formations[0] = btn.dataset.form;
+  $('customFormationInput').value = btn.dataset.form;
+  renderCustomizerUI();
+});
+
+$('customFormationInput')?.addEventListener('input', (e) => {
+  const matched = ensureFormationEntry(e.target.value);
+  if (matched) renderCustomizerUI();
+});
+
+$('customPositionPills')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.pill-btn');
+  if (!btn) return;
+  flowState.selectedSlot = +btn.dataset.slot;
+  renderCustomizerUI();
+});
+
+$('customToLineupBtn')?.addEventListener('click', () => {
+  const typedForm = $('customFormationInput').value.trim();
+  const validForm = ensureFormationEntry(typedForm);
+  if (!validForm) {
+    $('customFormationInput').focus();
+    return;
+  }
+  const teamName = $('customTeamName').value.trim() || 'Home';
+  const pName = $('customPlayerName').value.trim() || 'Player 1';
+  $('homeName').value = teamName;
+  flowState.playerName = pName;
+  flowState.selectedTeam = 0;
+
+  requestSlotChange(0, flowState.selectedSlot);
+  sendNet({
+    type: 'set_profile',
+    playerName: flowState.playerName,
+    shirtNumber: SHIRT_NUMBERS[flowState.selectedSlot] || 9,
+  });
+  sendNet({
+    type: 'update_setup',
+    setup: { ...collectSetup(), maxHumans: flowState.maxHumans },
+  });
+
+  renderPreMatchLineup();
+  fadeTransitionOverlay($('customizerScreen'), $('lineupScreen'));
+});
+
+$('quickTeamSeg')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn) return;
+  flowState.selectedTeam = +btn.dataset.value;
+  renderQuickJoinUI();
+});
+
+$('quickRolePills')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.pill-btn');
+  if (!btn || btn.disabled) return;
+  flowState.selectedSlot = +btn.dataset.slot;
+  renderQuickJoinUI();
+});
+
+$('quickToLineupBtn')?.addEventListener('click', () => {
+  flowState.playerName = $('quickPlayerName').value.trim() || 'Player';
+  requestSlotChange(flowState.selectedTeam, flowState.selectedSlot);
+  sendNet({
+    type: 'set_profile',
+    playerName: flowState.playerName,
+    shirtNumber: SHIRT_NUMBERS[flowState.selectedSlot] || 7,
+  });
+  renderPreMatchLineup();
+  fadeTransitionOverlay($('quickJoinScreen'), $('lineupScreen'));
+});
+
+$('backToRoomsFromCustomBtn')?.addEventListener('click', () => openRoomScreen());
+$('backToRoomsFromJoinBtn')?.addEventListener('click', () => openRoomScreen());
+$('backFromLineupBtn')?.addEventListener('click', () => {
+  hideAllFlowScreens();
+  fadeTransitionOverlay(null, flowState.isNewRoom ? $('customizerScreen') : $('quickJoinScreen'));
+});
+
+$('lineupStartGameBtn')?.addEventListener('click', () => {
+  tryLockLandscape();
+  sendNet({
+    type: 'start_match',
+    setup: { ...collectSetup(), maxHumans: flowState.maxHumans },
+  });
+});
+
+// Override againBtn so full-time rooms never loop back into the same room:
+$('againBtn').onclick = () => {
+  flowState.expiredRooms.add(net.roomId);
+  flowState.roomName = generateRoomCode();
+  openRoomScreen(`Previous room closed. Ready with a new room name: "${flowState.roomName}".`);
+};
+
+function openTutorialScreen() {
+  renderTutorialForDevice();
+  const preloader = $('preloader');
+  if (preloader && !preloader.classList.contains('hidden')) {
+    fadeTransitionOverlay(preloader, $('tutorial'));
+  } else {
+    $('menu').classList.add('hidden');
+    fadeTransitionOverlay(null, $('tutorial'));
+  }
+}
+
+function completeTutorial(skipped) {
+  try {
+    if ($('rememberSkipTutorial')?.checked || skipped) {
+      if ($('rememberSkipTutorial')?.checked) {
+        localStorage.setItem(SKIP_TUTORIAL_KEY, '1');
+      }
+    }
+  } catch (_) {}
+  enterRoomFlow();
+}
+
+$('skipTutorialBtn')?.addEventListener('click', () => completeTutorial(true));
+$('continueFromTutorialBtn')?.addEventListener('click', () => completeTutorial(false));
+$('tutorialSettingsBtn')?.addEventListener('click', () => {
+  $('tutorial').classList.add('hidden');
+  openSettings('menu');
+});
+
+(function initPreloaderFlow() {
+  let savedSkip = false;
+  try {
+    savedSkip = localStorage.getItem(SKIP_TUTORIAL_KEY) === '1';
+  } catch (_) {}
+  if ($('rememberSkipTutorial')) {
+    $('rememberSkipTutorial').checked = savedSkip;
+  }
+
+  // Hide existing #menu until preloader / tutorial finishes
+  $('menu').classList.add('hidden');
+
+  const preloader = $('preloader');
+  const startedAt = performance.now();
+  const minPreloadMs = 950;
+
+  const finishPreloader = () => {
+    const elapsed = performance.now() - startedAt;
+    const wait = Math.max(0, minPreloadMs - elapsed);
+    setTimeout(() => {
+      if (savedSkip) {
+        fadeTransitionOverlay(preloader, $('roomScreen') || $('menu'));
+      } else {
+        renderTutorialForDevice();
+        fadeTransitionOverlay(preloader, $('tutorial'));
+      }
+    }, wait);
+  };
+
+  if (document.readyState === 'complete') {
+    finishPreloader();
+  } else {
+    window.addEventListener('load', finishPreloader, { once: true });
+    setTimeout(finishPreloader, 2200); // safety fallback
+  }
+})();

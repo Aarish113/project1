@@ -3,6 +3,8 @@ import {
   CFG,
   FORMATIONS,
   TEAM_NAMES,
+  SHIRT_NUMBERS,
+  clamp,
   createMatch,
   step,
   assignPlayerClient,
@@ -24,10 +26,41 @@ function clampColor(hex, fallback) {
   return typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : fallback;
 }
 
+function parseCustomFormation(rawStr) {
+  const cleaned = String(rawStr || '').trim().replace(/\s+/g, '');
+  if (FORMATIONS[cleaned]) return cleaned;
+  const parts = cleaned.split('-').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
+  if (parts.length >= 2 && parts.length <= 4) {
+    const sum = parts.reduce((a, b) => a + b, 0);
+    const outfieldCount = sum === 5 && parts[0] === 1 ? sum - 1 : sum;
+    if (outfieldCount === 4) {
+      const roles = ['DEF', 'LM', 'RM', 'ST'];
+      const slots = [{ role: 'GK', x: 0.03, y: 0.5 }];
+      let idx = 0;
+      const lines = parts.length === 4 && sum === 5 ? parts.slice(1) : parts;
+      lines.forEach((countInLine, lineIdx) => {
+        const tx = 0.24 + (lineIdx / Math.max(1, lines.length - 1)) * 0.48;
+        for (let j = 0; j < countInLine && idx < 4; j++) {
+          const ty = countInLine === 1 ? 0.5 : 0.2 + (j / (countInLine - 1)) * 0.6;
+          slots.push({ role: roles[idx] || 'MID', x: tx, y: ty });
+          idx++;
+        }
+      });
+      if (slots.length === 5) {
+        FORMATIONS[cleaned] = { name: cleaned, slots };
+        return cleaned;
+      }
+    }
+  }
+  return null;
+}
+
 function sanitizeSetup(raw, prev) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const f0 = FORMATIONS[src.formations?.[0]] ? src.formations[0] : prev.formations[0];
-  const f1 = FORMATIONS[src.formations?.[1]] ? src.formations[1] : prev.formations[1];
+  const parsed0 = parseCustomFormation(src.formations?.[0]);
+  const parsed1 = parseCustomFormation(src.formations?.[1]);
+  const f0 = parsed0 || (FORMATIONS[src.formations?.[0]] ? src.formations[0] : prev.formations[0]);
+  const f1 = parsed1 || (FORMATIONS[src.formations?.[1]] ? src.formations[1] : prev.formations[1]);
   const n0 = typeof src.teamNames?.[0] === 'string'
     ? src.teamNames[0].trim().slice(0, 12) || TEAM_NAMES[0]
     : prev.teamNames[0];
@@ -37,11 +70,13 @@ function sanitizeSetup(raw, prev) {
   const c0 = clampColor(src.teamColors?.[0], prev.teamColors[0]);
   const c1 = clampColor(src.teamColors?.[1], prev.teamColors[1]);
   const hm = [3, 5, 10].includes(Number(src.halfMinutes)) ? Number(src.halfMinutes) : prev.halfMinutes;
+  const maxHumans = clamp(Number(src.maxHumans) || prev.maxHumans || 10, 1, 10);
   return {
     formations: [f0, f1],
     teamNames: [n0, n1],
     teamColors: [c0, c1],
     halfMinutes: hm,
+    maxHumans,
     offside: src.offside !== undefined ? !!src.offside : prev.offside,
     fouls: src.fouls !== undefined ? !!src.fouls : prev.fouls,
   };
@@ -51,7 +86,7 @@ export class MatchRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.roomId = DEFAULT_ROOM_ID;
-    this.clients = new Map(); // clientId -> { ws, clientId, team, slot }
+    this.clients = new Map(); // clientId -> { ws, clientId, playerName, shirtNumber, team, slot }
     this.nextClientSeq = 1;
     this.mode = 'menu';       // 'menu' | 'play' | 'fulltime'
     this.paused = false;
@@ -60,6 +95,7 @@ export class MatchRoom extends DurableObject {
       teamNames: ['Home', 'Away'],
       teamColors: [CFG.COLORS.home, CFG.COLORS.away],
       halfMinutes: 3,
+      maxHumans: 10,
       offside: false,
       fouls: true,
     };
@@ -68,12 +104,67 @@ export class MatchRoom extends DurableObject {
     this.lastTickMs = 0;
     this.accumulator = 0;
     this.ticksSinceBroadcast = 0;
+    this.created = false;
+    this.expired = false;
+    this.maxHumans = 10;
+    this.metaLoaded = false;
+  }
+
+  async ensureMeta() {
+    if (this.metaLoaded) return;
+    const saved = await this.ctx.storage.get('roomMeta');
+    if (saved && typeof saved === 'object') {
+      this.created = !!saved.created;
+      this.expired = !!saved.expired;
+      this.maxHumans = saved.maxHumans || 10;
+      if (saved.setup) {
+        this.setup = sanitizeSetup(saved.setup, this.setup);
+      }
+    }
+    this.metaLoaded = true;
+  }
+
+  async saveMeta() {
+    await this.ctx.storage.put('roomMeta', {
+      created: this.created,
+      expired: this.expired,
+      maxHumans: this.maxHumans,
+      setup: this.setup,
+    });
   }
 
   async fetch(request) {
     const url = new URL(request.url);
     const roomParam = url.searchParams.get('room');
     if (roomParam) this.roomId = sanitizeRoomId(roomParam);
+
+    await this.ensureMeta();
+
+    if (url.pathname === '/status') {
+      return Response.json({
+        roomId: this.roomId,
+        exists: this.created,
+        expired: this.expired,
+        maxHumans: this.maxHumans,
+        humanCount: this.clients.size,
+      });
+    }
+
+    const intent = url.searchParams.get('intent') || 'join';
+    if (this.expired) {
+      return new Response('Room expired', { status: 410 });
+    }
+    if (intent === 'create' && this.created) {
+      return new Response('Room already exists', { status: 409 });
+    }
+    if (this.clients.size >= this.maxHumans) {
+      return new Response('Room full', { status: 403 });
+    }
+
+    if (!this.created) {
+      this.created = true;
+      await this.saveMeta();
+    }
 
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
@@ -84,9 +175,21 @@ export class MatchRoom extends DurableObject {
 
     const clientId = `p${this.nextClientSeq++}-${crypto.randomUUID().slice(0, 6)}`;
     const slotPick = this.findFreeSlot();
+    const usedNumbers = new Set(
+      Array.from(this.clients.values())
+        .filter((c) => slotPick && c.team === slotPick.team)
+        .map((c) => c.shirtNumber)
+    );
+    const defaultNum = slotPick ? SHIRT_NUMBERS[slotPick.slot] : 10;
+    const shirtNumber = !usedNumbers.has(defaultNum)
+      ? defaultNum
+      : ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99].find((n) => !usedNumbers.has(n)) || 10);
+
     const client = {
       ws: serverWs,
       clientId,
+      playerName: `Player ${this.nextClientSeq - 1}`,
+      shirtNumber,
       team: slotPick ? slotPick.team : null,
       slot: slotPick ? slotPick.slot : null,
     };
@@ -141,6 +244,23 @@ export class MatchRoom extends DurableObject {
         break;
       }
 
+      case 'set_profile': {
+        if (this.expired) break;
+        if (typeof msg.playerName === 'string') {
+          const cleanName = msg.playerName.trim().slice(0, 16);
+          if (cleanName) client.playerName = cleanName;
+        }
+        const num = Number(msg.shirtNumber);
+        if (Number.isInteger(num) && num >= 1 && num <= 99) {
+          const taken = Array.from(this.clients.values()).some(
+            (c) => c.clientId !== clientId && c.team === client.team && c.shirtNumber === num
+          );
+          if (!taken) client.shirtNumber = num;
+        }
+        this.broadcastRoomState();
+        break;
+      }
+
       case 'select_slot': {
         const team = msg.team === null || msg.team === undefined ? null : Number(msg.team);
         const slot = msg.slot === null || msg.slot === undefined ? null : Number(msg.slot);
@@ -169,15 +289,20 @@ export class MatchRoom extends DurableObject {
       }
 
       case 'update_setup': {
-        if (this.mode !== 'menu') break;
+        if (this.mode !== 'menu' || this.expired) break;
         this.setup = sanitizeSetup(msg.setup, this.setup);
+        this.maxHumans = this.setup.maxHumans;
+        await this.saveMeta();
         this.broadcastRoomState();
         break;
       }
 
       case 'start_match': {
+        if (this.expired) break;
         if (this.mode === 'menu' && msg.setup) {
           this.setup = sanitizeSetup(msg.setup, this.setup);
+          this.maxHumans = this.setup.maxHumans;
+          await this.saveMeta();
         }
         this.startMatch();
         break;
@@ -186,9 +311,11 @@ export class MatchRoom extends DurableObject {
       case 'end_match': {
         this.stopLoop();
         this.S = null;
-        this.mode = 'menu';
         this.paused = false;
-        this.broadcastRoomState();
+        this.expired = true;
+        this.mode = 'fulltime';
+        await this.saveMeta();
+        this.broadcast({ type: 'room_expired', roomId: this.roomId, roomState: this.getRoomState() });
         break;
       }
 
@@ -246,7 +373,6 @@ export class MatchRoom extends DurableObject {
   }
 
   findFreeSlot() {
-    // Prefer outfield attackers first, alternating Home / Away, then GK
     const preferredOrder = [
       [0, 4], [1, 4],
       [0, 3], [1, 3],
@@ -265,12 +391,17 @@ export class MatchRoom extends DurableObject {
     for (const c of this.clients.values()) {
       clients.push({
         clientId: c.clientId,
+        playerName: c.playerName,
+        shirtNumber: c.shirtNumber,
         team: c.team,
         slot: c.slot,
       });
     }
     return {
       roomId: this.roomId,
+      created: this.created,
+      expired: this.expired,
+      maxHumans: this.maxHumans,
       mode: this.mode,
       paused: this.paused,
       setup: {
@@ -278,6 +409,7 @@ export class MatchRoom extends DurableObject {
         teamNames: [...this.setup.teamNames],
         teamColors: [...this.setup.teamColors],
         halfMinutes: this.setup.halfMinutes,
+        maxHumans: this.setup.maxHumans,
         offside: this.setup.offside,
         fouls: this.setup.fouls,
       },
@@ -326,7 +458,7 @@ export class MatchRoom extends DurableObject {
     }
   }
 
-  tick() {
+  async tick() {
     if (!this.S || this.mode !== 'play' || this.paused) {
       this.stopLoop();
       return;
@@ -367,9 +499,11 @@ export class MatchRoom extends DurableObject {
     }
 
     if (reachedFulltime) {
+      this.expired = true;
       this.mode = 'fulltime';
       this.stopLoop();
-      this.broadcastRoomState();
+      await this.saveMeta();
+      this.broadcast({ type: 'room_expired', roomId: this.roomId, roomState: this.getRoomState() });
     }
   }
 
@@ -404,13 +538,21 @@ export class MatchRoom extends DurableObject {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/room') {
+      const roomId = sanitizeRoomId(url.searchParams.get('room'));
+      const stub = env.MATCH_ROOM.getByName(roomId);
+      return stub.fetch(new Request(`https://internal/status?room=${encodeURIComponent(roomId)}`));
+    }
     if (url.pathname === '/ws') {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('Expected WebSocket upgrade', { status: 426 });
       }
       const roomId = sanitizeRoomId(url.searchParams.get('room'));
+      const intent = url.searchParams.get('intent') || 'join';
       const stub = env.MATCH_ROOM.getByName(roomId);
-      return stub.fetch(request);
+      return stub.fetch(new Request(`https://internal/ws?room=${encodeURIComponent(roomId)}&intent=${encodeURIComponent(intent)}`, {
+        headers: request.headers,
+      }));
     }
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);

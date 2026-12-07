@@ -4,11 +4,11 @@
    1. Config & formations
    2. Math helpers
    3. Simulation, per-player normalized input & state serialization
-   ===================================================================== */
+    ===================================================================== */
 
 export const CFG = {
-  W: 1760, H: 1160,                        // logical world size
-  FX0: 80, FX1: 1680, FY0: 80, FY1: 1080,  // 1600x1000 turf boundary lines
+  W: 1200, H: 800,
+  FX0: 60, FX1: 1140, FY0: 60, FY1: 740,
   GOAL_HALF: 66, GOAL_DEPTH: 28, POST_R: 4.5,
   BOX_DEPTH: 170, BOX_HALF: 190,
   AREA_DEPTH: 60, AREA_HALF: 105,
@@ -20,22 +20,22 @@ export const CFG = {
   JOG: 145, SPRINT: 225, ACCEL: 7, DRIBBLE_MULT: 0.88,
   STAMINA_MAX: 100, STAMINA_DRAIN: 20, STAMINA_REGEN: 9.5, STAMINA_RECOVER: 30,
 
-  FRICTION: 0.985,                         // per 1/60 s, applied time-based
+  FRICTION: 0.985,
   POST_DAMP: 0.6,
   CONTROL_EXTRA: 6, MAX_CONTROL_SPEED: 580, DRIBBLE_PULL: 15,
 
-  PASS_MIN: 260, PASS_MAX: 960,
-  SHOT_MIN: 520, SHOT_MAX: 1320,
+  PASS_MIN: 220, PASS_MAX: 820,
+  SHOT_MIN: 450, SHOT_MAX: 1150,
   THROW_MAX: 560,
   CHARGE_TIME: 0.9,
-  MAGNUS: 0.95, SPIN_DECAY: 0.985, MAX_SPIN: 0.7,
+  MAGNUS: 0.9, SPIN_DECAY: 0.985, MAX_SPIN: 0.7,
   KICK_COOLDOWN: 0.22,
 
   TACKLE_SPEED: 380, TACKLE_TIME: 0.28, TACKLE_COOLDOWN: 1.0, STUN_TIME: 0.45,
   GK_DIVE_SPEED: 430, GK_DIVE_TIME: 0.45, GK_REACH: 15,
 
   BOT_REACTION_MIN: 0.12, BOT_REACTION_MAX: 0.28,
-  SHOOT_RANGE: 410,
+  SHOOT_RANGE: 340,
   RESTART_DELAY: 1.0, GOAL_PAUSE: 2.2, HALFTIME_PAUSE: 3,
   KEEP_AWAY: 105,
 
@@ -440,17 +440,23 @@ function checkOut(S) {
     setRestart(S, 'throwin', 1 - ltTeam, x, y, `THROW-IN — ${S.teamNames[1 - ltTeam]}`);
     return;
   }
-  if (b.x < CFG.FX0 - r || b.x > CFG.FX1 + r) {
+
+  if (b.x < CFG.FX0 || b.x > CFG.FX1) {
     const leftSide = b.x < CX;
     const defTeam = leftSide ? (S.attackDir[0] === 1 ? 0 : 1) : (S.attackDir[0] === 1 ? 1 : 0);
-    if (Math.abs(b.y - CY) < CFG.GOAL_HALF) { goalScored(S, 1 - defTeam); return; }
-    if (ltTeam === defTeam) {
-      const x = leftSide ? CFG.FX0 + 4 : CFG.FX1 - 4;
-      const y = b.y < CY ? CFG.FY0 + 4 : CFG.FY1 - 4;
-      setRestart(S, 'corner', 1 - defTeam, x, y, `CORNER — ${S.teamNames[1 - defTeam]}`);
-    } else {
-      const x = leftSide ? CFG.FX0 + CFG.AREA_DEPTH : CFG.FX1 - CFG.AREA_DEPTH;
-      setRestart(S, 'goalkick', defTeam, x, CY, `GOAL KICK — ${S.teamNames[defTeam]}`);
+    if (Math.abs(b.y - CY) <= CFG.GOAL_HALF + r * 0.4) {
+      goalScored(S, 1 - defTeam);
+      return;
+    }
+    if (b.x < CFG.FX0 - r || b.x > CFG.FX1 + r) {
+      if (ltTeam === defTeam) {
+        const x = leftSide ? CFG.FX0 + 4 : CFG.FX1 - 4;
+        const y = b.y < CY ? CFG.FY0 + 4 : CFG.FY1 - 4;
+        setRestart(S, 'corner', 1 - defTeam, x, y, `CORNER — ${S.teamNames[1 - defTeam]}`);
+      } else {
+        const x = leftSide ? CFG.FX0 + CFG.AREA_DEPTH : CFG.FX1 - CFG.AREA_DEPTH;
+        setRestart(S, 'goalkick', defTeam, x, CY, `GOAL KICK — ${S.teamNames[defTeam]}`);
+      }
     }
   }
 }
