@@ -900,6 +900,12 @@ function botShoot(S, p) {
   return doKick(S, p, ang, speed, rand(-0.15, 0.15));
 }
 
+export function takeRestartShot(S, playerId) {
+  const taker = S?.restart?.taker;
+  if (!taker || taker.id !== playerId || S.restart.type !== 'kickoff') return false;
+  return botShoot(S, taker);
+}
+
 function markSpot(S, p) {
   const { o, d } = nearestOpponent(S, p.team, p.anchor, true);
   if (!o || d > 160) return p.anchor;
