@@ -10,12 +10,16 @@ import {
   assignPlayerClient,
   unassignClient,
   setPlayerInput,
+  takeRestartShot,
   consumeEvents,
   serializeState,
 } from './sim.js';
 
 const DEFAULT_ROOM_ID = 'main';
 const BROADCAST_EVERY_TICKS = 2; // 30 Hz snapshots from 60 Hz fixed-timestep simulation
+const AFK_TIMEOUT_MS = 20_000;
+const RESTART_IDLE_TIMEOUT_MS = 10_000;
+const REACTIONS = new Set(['👏', '🙌', '❤️', '⚽', '🥅', '😠', '🎉']);
 
 function sanitizeRoomId(raw) {
   const cleaned = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -192,6 +196,8 @@ export class MatchRoom extends DurableObject {
       shirtNumber,
       team: slotPick ? slotPick.team : null,
       slot: slotPick ? slotPick.slot : null,
+      afk: false,
+      lastActivityAt: Date.now(),
     };
 
     this.ctx.acceptWebSocket(serverWs);
@@ -240,6 +246,32 @@ export class MatchRoom extends DurableObject {
       case 'input': {
         if (this.S && this.mode === 'play' && !this.paused) {
           setPlayerInput(this.S, clientId, msg);
+        }
+        break;
+      }
+
+      case 'activity': {
+        client.lastActivityAt = Date.now();
+        if (client.afk) {
+          client.afk = false;
+          if (this.S && this.mode === 'play' && client.team !== null && client.slot !== null) {
+            assignPlayerClient(this.S, client.team, client.slot, clientId);
+          }
+          this.broadcast({ type: 'player_active', playerName: client.playerName });
+          this.broadcastRoomState();
+        }
+        break;
+      }
+
+      case 'leave': {
+        await this.handleDisconnect(ws);
+        try { ws.close(1000, 'Player left the match'); } catch { /* already closing */ }
+        break;
+      }
+
+      case 'reaction': {
+        if (this.mode === 'play' && REACTIONS.has(msg.emoji)) {
+          this.broadcast({ type: 'reaction', emoji: msg.emoji, playerName: client.playerName });
         }
         break;
       }
@@ -341,23 +373,33 @@ export class MatchRoom extends DurableObject {
   }
 
   async webSocketClose(ws) {
-    this.handleDisconnect(ws);
+    await this.handleDisconnect(ws);
   }
 
   async webSocketError(ws) {
-    this.handleDisconnect(ws);
+    await this.handleDisconnect(ws);
   }
 
-  handleDisconnect(ws) {
+  async handleDisconnect(ws) {
     const meta = ws.deserializeAttachment();
     const clientId = meta?.clientId;
     if (!clientId || !this.clients.has(clientId)) return;
+    const client = this.clients.get(clientId);
     this.clients.delete(clientId);
     if (this.S) {
       unassignClient(this.S, clientId);
     }
-    if (this.clients.size === 0) {
+    if (this.mode === 'play') {
+      this.broadcast({ type: 'player_left', playerName: client.playerName });
+    }
+    if (this.clients.size === 0 && this.mode === 'play' && this.S) {
+      this.S.phase = 'fulltime';
+      this.S.phaseTimer = 99;
+      this.mode = 'fulltime';
+      this.expired = true;
+      this.paused = false;
       this.stopLoop();
+      await this.saveMeta();
     } else {
       this.broadcastRoomState();
     }
@@ -395,6 +437,7 @@ export class MatchRoom extends DurableObject {
         shirtNumber: c.shirtNumber,
         team: c.team,
         slot: c.slot,
+        afk: c.afk,
       });
     }
     return {
@@ -430,6 +473,11 @@ export class MatchRoom extends DurableObject {
       assignments,
     });
     this.mode = 'play';
+    const now = Date.now();
+    for (const c of this.clients.values()) {
+      c.afk = false;
+      c.lastActivityAt = now;
+    }
     this.paused = false;
     this.ticksSinceBroadcast = 0;
 
@@ -465,6 +513,7 @@ export class MatchRoom extends DurableObject {
     }
 
     const now = Date.now();
+    this.checkIdleClients(now);
     const elapsed = Math.min(0.1, Math.max(0, (now - this.lastTickMs) / 1000));
     this.lastTickMs = now;
     this.accumulator += elapsed;
@@ -504,6 +553,25 @@ export class MatchRoom extends DurableObject {
       this.stopLoop();
       await this.saveMeta();
       this.broadcast({ type: 'room_expired', roomId: this.roomId, roomState: this.getRoomState() });
+    }
+  }
+
+  checkIdleClients(now) {
+    if (!this.S || this.mode !== 'play' || this.paused) return;
+    for (const client of this.clients.values()) {
+      if (client.afk) continue;
+      const player = this.S.players.find((p) => p.clientId === client.clientId);
+      const restartTaker = player && this.S.phase === 'restart' && this.S.restart?.taker === player;
+      const timeout = restartTaker ? RESTART_IDLE_TIMEOUT_MS : AFK_TIMEOUT_MS;
+      if (now - client.lastActivityAt <= timeout) continue;
+
+      if (restartTaker && this.S.restart.type === 'kickoff') {
+        takeRestartShot(this.S, player.id);
+      }
+      unassignClient(this.S, client.clientId);
+      client.afk = true;
+      this.broadcast({ type: 'player_afk', playerName: client.playerName });
+      this.broadcastRoomState();
     }
   }
 
