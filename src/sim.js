@@ -854,6 +854,7 @@ function bestPass(S, p, maxD = 480) {
   const b = S.ball;
   const myPr = progress(S, p.team, p.x);
   let best = null;
+  let bestHuman = null;
   for (const m of S.players) {
     if (m.team !== p.team || m === p || m.role === 'GK' || m.stun > 0) continue;
     const t = clampField({ x: m.x + m.vx * 0.45, y: m.y + m.vy * 0.45 });   // lead the runner
@@ -864,19 +865,31 @@ function bestPass(S, p, maxD = 480) {
     const gain = progress(S, p.team, t.x) - myPr;
     const space = Math.min(140, nearestOpponent(S, p.team, t).d);
     const score = gain * 2.2 + space / 400 - d / 2500;
-    if (!best || score > best.score) best = { mate: m, target: t, score };
+    const candidate = { mate: m, target: t, score };
+    if (m.clientId !== null) {
+      if (!bestHuman || score > bestHuman.score) bestHuman = candidate;
+    } else if (!best || score > best.score) {
+      best = candidate;
+    }
   }
-  return best;
+  return bestHuman || best;
 }
 
 function nearestMatePass(S, p) {
   let best = null, bd = Infinity;
+  let bestHuman = null, humanDistance = Infinity;
   for (const m of S.players) {
     if (m.team !== p.team || m === p || m.role === 'GK') continue;
     const d = dist(m, S.ball);
-    if (d < bd) { bd = d; best = m; }
+    if (m.clientId !== null) {
+      if (d < humanDistance) { humanDistance = d; bestHuman = m; }
+    } else if (d < bd) {
+      bd = d;
+      best = m;
+    }
   }
-  return best ? { mate: best, target: { x: best.x, y: best.y } } : null;
+  const receiver = bestHuman || best;
+  return receiver ? { mate: receiver, target: { x: receiver.x, y: receiver.y } } : null;
 }
 
 function shotOpen(S, p) {
@@ -966,10 +979,12 @@ function botWithBall(S, p) {
   p.thinkTimer = rand(CFG.BOT_REACTION_MIN, CFG.BOT_REACTION_MAX);
   if (p.holdTime < 0.25) return;
 
+  const pass = bestPass(S, p);
+  if (pass && pass.mate.clientId !== null) { executePass(S, p, pass.target); return; }
+
   const dGoal = dist(b, g);
   if (dGoal < 120 || (dGoal < CFG.SHOOT_RANGE && shotOpen(S, p))) { botShoot(S, p); return; }
 
-  const pass = bestPass(S, p);
   const pressure = nd < 55;
   if (pass && (pass.score > 0.18 || pressure || p.holdTime > 2.5)) { executePass(S, p, pass.target); return; }
   if (pressure && p.holdTime > 1.2) {
