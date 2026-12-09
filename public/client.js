@@ -197,52 +197,39 @@ function updateCamera(S, prevS, a, dt) {
     return;
   }
 
-  const me = myPlayer(S);
-  const chargingShot = !!(me && me.charging === 'shot');
-  view.zoom = chargingShot ? 1.45 : 1.6;
-
-  const z = zBase * view.zoom;
-  const halfVisW = (canvas.width / z) / 2;
-  const halfVisH = (canvas.height / z) / 2;
+  const activePlayers = [];
+  S.players.forEach((player, index) => {
+    if (player.clientId === null) return;
+    const previous = prevS?.players?.[index];
+    const canInterp = previous && previous.id === player.id && Math.hypot(player.x - previous.x, player.y - previous.y) < 120;
+    activePlayers.push({
+      x: canInterp ? lerp(previous.x, player.x, a) : player.x,
+      y: canInterp ? lerp(previous.y, player.y, a) : player.y,
+    });
+  });
 
   const b = S.ball;
   const prevB = prevS?.ball;
   const bx = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.x, b.x, a) : b.x;
-  const by = (prevB && Math.hypot(b.y - prevB.y, b.y - prevB.y) < 160) ? lerp(prevB.y, b.y, a) : b.y;
+  const by = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.y, b.y, a) : b.y;
 
   let fx = bx;
   let fy = by;
-
-  if (me) {
-    const idx = S.players.findIndex((p) => p.id === me.id);
-    const prevP = idx >= 0 ? prevS?.players?.[idx] : null;
-    const canInterp = prevP && prevP.id === me.id && Math.hypot(me.x - prevP.x, me.y - prevP.y) < 120;
-    const px = canInterp ? lerp(prevP.x, me.x, a) : me.x;
-    const py = canInterp ? lerp(prevP.y, me.y, a) : me.y;
-
-    fx = px * 0.8 + bx * 0.2;
-    fy = py * 0.8 + by * 0.2;
-
-    if (chargingShot) {
-      const aimAng = computeLocalAim(me);
-      const goalX = Math.cos(aimAng) >= 0 ? CFG.FX1 : CFG.FX0;
-      const aimX = px + Math.cos(aimAng) * 140;
-      const aimY = py + Math.sin(aimAng) * 90;
-      const panX = lerp(aimX, goalX, 0.35);
-      const panY = clamp(aimY, CY - CFG.GOAL_HALF * 1.4, CY + CFG.GOAL_HALF * 1.4);
-
-      fx = lerp(fx, panX, 0.45);
-      fy = lerp(fy, panY, 0.45);
-    }
+  if (activePlayers.length) {
+    const xs = activePlayers.map((player) => player.x);
+    const ys = activePlayers.map((player) => player.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const framePadding = 140;
+    const frameW = Math.max(1, maxX - minX + framePadding);
+    const frameH = Math.max(1, maxY - minY + framePadding);
+    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
+    view.zoom = Math.min(1.6, fitZoom);
+    fx = (minX + maxX) / 2;
+    fy = (minY + maxY) / 2;
+  } else {
+    view.zoom = 1.6;
   }
-
-  const minFx = Math.min(CX, CFG.FX0 - 20 + halfVisW);
-  const maxFx = Math.max(CX, CFG.FX1 + 20 - halfVisW);
-  const minFy = Math.min(CY, CFG.FY0 - 20 + halfVisH);
-  const maxFy = Math.max(CY, CFG.FY1 + 20 - halfVisH);
-
-  fx = clamp(fx, minFx, maxFx);
-  fy = clamp(fy, minFy, maxFy);
 
   if (!camInit) {
     view.camX = fx;
@@ -257,7 +244,7 @@ function updateCamera(S, prevS, a, dt) {
 
 function getWorldTransform() {
   const z = view.scale * view.zoom;
-  if (app.mode !== 'play' || view.zoom <= 1.001) {
+  if (app.mode !== 'play') {
     return { z: view.scale, tx: view.ox, ty: view.oy };
   }
   const tx = canvas.width / 2 - view.camX * z;
