@@ -139,7 +139,7 @@ const DEFAULT_SETTINGS = {
   sprintMode: 'hold',
   extraBtns: true,
   autoLandscape: true,
-  controlMode: 'hybrid',
+  controlMode: 'keyboard',
 };
 
 function loadSettings() {
@@ -148,7 +148,7 @@ function loadSettings() {
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
     const loaded = { ...DEFAULT_SETTINGS, ...parsed };
-    if (!['keyboard', 'hybrid', 'mouse'].includes(loaded.controlMode)) loaded.controlMode = 'hybrid';
+    if (!['keyboard', 'hybrid', 'mouse'].includes(loaded.controlMode)) loaded.controlMode = 'keyboard';
     return loaded;
   } catch (_) {
     return { ...DEFAULT_SETTINGS };
@@ -954,6 +954,9 @@ function drawTrajectory(S, p, liveAimAng) {
 
 function drawPlayers(S, prevS, a, time, debug) {
   const offsideSet = Array.isArray(S.offsideFlags) ? new Set(S.offsideFlags) : null;
+  const afkSlots = new Set((net.roomState?.clients || [])
+    .filter((client) => client.afk && client.team !== null && client.slot !== null)
+    .map((client) => `${client.team}:${client.slot}`));
   for (let idx = 0; idx < S.players.length; idx++) {
     const p = S.players[idx];
     const prevP = prevS?.players?.[idx];
@@ -963,6 +966,7 @@ function drawPlayers(S, prevS, a, time, debug) {
     const R = CFG.PLAYER_R;
     const isMe = p.clientId !== null && p.clientId === net.clientId;
     const isRemoteHuman = p.clientId !== null && p.clientId !== net.clientId;
+    const isAfkAi = afkSlots.has(`${p.team}:${p.slot}`);
 
     ctx.fillStyle = 'rgba(0,0,0,0.34)';
     ctx.beginPath(); ctx.ellipse(x + 2.5, y + 4, R, R * 0.72, 0, 0, Math.PI * 2); ctx.fill();
@@ -1048,6 +1052,15 @@ function drawPlayers(S, prevS, a, time, debug) {
       ctx.fillStyle = '#7dd3fc';
       ctx.font = '600 8.5px Inter, system-ui, sans-serif';
       ctx.fillText(p.role, x, y - R - 14.2);
+    }
+
+    if (isAfkAi) {
+      ctx.fillStyle = 'rgba(124, 45, 18, 0.92)';
+      roundRectPath(x - 43, y - R - 33, 86, 13, 4);
+      ctx.fill();
+      ctx.fillStyle = '#ffedd5';
+      ctx.font = '700 8px Inter, system-ui, sans-serif';
+      ctx.fillText('AFK-AI playing', x, y - R - 26.5);
     }
 
     if (debug) {
@@ -1218,7 +1231,7 @@ function render(S, prevS, a, debug) {
 
   const time = performance.now() / 1000;
   const me = myPlayer(S);
-  if (me && me.charging) drawTrajectory(S, me, computeLocalAim(me));
+  if (me && S.controllerId === me.id && me.charging) drawTrajectory(S, me, computeLocalAim(me));
   drawPlayers(S, prevS, a, time, debug);
   drawBall(S, prevS, a);
   drawReticle(S);
@@ -1695,10 +1708,37 @@ window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   if (app.settingsOpen && e.code === 'Escape') { closeSettings(); return; }
-  if (app.mode === 'play' && !app.paused && e.code === 'KeyT' && !e.repeat) {
+  const isDesktop = !view.isMobile;
+  if (isDesktop && app.mode === 'play' && e.code === 'KeyI' && !e.repeat) {
+    if (app.settingsOpen) closeSettings();
+    else openSettings(app.paused ? 'pause' : 'play');
+    markActivity();
+    return;
+  }
+  if (isDesktop && app.mode === 'play' && e.code === 'KeyP' && !e.repeat) {
+    if (app.settingsOpen) {
+      closeSettings();
+      setPaused(false);
+    } else {
+      setPaused(!app.paused);
+    }
+    markActivity();
+    return;
+  }
+  if (isDesktop && app.mode === 'play' && !app.paused && e.code === 'KeyT' && !e.repeat) {
     $('reactionTray').dataset.open = $('reactionTray').dataset.open === 'true' ? 'false' : 'true';
     refreshControlVisibility();
     markActivity();
+    return;
+  }
+  if (isDesktop && app.mode === 'play' && !app.paused && $('reactionTray').dataset.open === 'true' && /^Digit[1-7]$/.test(e.code) && !e.repeat) {
+    const reactionButton = $('reactionTray').querySelectorAll('[data-reaction]')[Number(e.code.slice(-1)) - 1];
+    if (reactionButton) {
+      sendNet({ type: 'reaction', emoji: reactionButton.dataset.reaction });
+      $('reactionTray').dataset.open = 'false';
+      refreshControlVisibility();
+      markActivity();
+    }
     return;
   }
   if (app.mode === 'menu') {
@@ -1837,6 +1877,21 @@ function showReactionToast(content, emoji = false) {
   clearTimeout(reactionToastTimer);
   reactionToastTimer = setTimeout(() => toast.classList.add('hidden'), 1800);
 }
+
+const reactionButtons = [...$('reactionTray').querySelectorAll('[data-reaction]')];
+reactionButtons.forEach((button, index) => {
+  const emoji = button.textContent;
+  const emojiLabel = button.getAttribute('aria-label') || 'Reaction';
+  const icon = document.createElement('span');
+  icon.className = 'reaction-emoji';
+  icon.textContent = emoji;
+  const shortcut = document.createElement('span');
+  shortcut.className = 'reaction-shortcut';
+  shortcut.textContent = String(index + 1);
+  button.replaceChildren(icon, shortcut);
+  button.title = `${index + 1} · ${emojiLabel}`;
+  button.setAttribute('aria-label', `${emojiLabel}, shortcut ${index + 1}`);
+});
 
 $('reactionBtn').addEventListener('click', () => {
   if (app.mode !== 'play' || app.paused) return;
