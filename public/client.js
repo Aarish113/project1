@@ -139,6 +139,7 @@ const DEFAULT_SETTINGS = {
   sprintMode: 'hold',
   extraBtns: true,
   autoLandscape: true,
+  controlMode: 'hybrid',
 };
 
 function loadSettings() {
@@ -146,7 +147,9 @@ function loadSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    const loaded = { ...DEFAULT_SETTINGS, ...parsed };
+    if (!['keyboard', 'hybrid', 'mouse'].includes(loaded.controlMode)) loaded.controlMode = 'hybrid';
+    return loaded;
   } catch (_) {
     return { ...DEFAULT_SETTINGS };
   }
@@ -300,6 +303,10 @@ const input = {
   screenMouse: null,
   mouseDown: false,
   tackleQueued: false,
+  mouseRightDown: false,
+  mouseSprint: false,
+  mousePassDown: false,
+  mouseReleaseTimer: null,
 };
 
 const touchInput = {
@@ -445,12 +452,44 @@ canvas.addEventListener('mousemove', (e) => {
   if (touchInput.active) return;
   input.screenMouse = { x: e.clientX, y: e.clientY };
   updateMouseWorld();
+  if (app.mode === 'play') markActivity();
 });
 canvas.addEventListener('mousedown', (e) => {
   if (touchInput.active) return;
-  if (e.button === 0) input.mouseDown = true;
+  if (app.mode !== 'play' || app.paused) return;
+  markActivity();
+  if (e.button === 0) {
+    clearTimeout(input.mouseReleaseTimer);
+    if (settings.controlMode === 'mouse' && e.detail >= 2) {
+      input.mouseDown = false;
+      const me = myPlayer(app.S);
+      if (me && app.S?.controllerId === me.id) input.mousePassDown = true;
+      else input.tackleQueued = true;
+    } else input.mouseDown = true;
+  }
+  if (e.button === 2) {
+    input.mouseRightDown = true;
+    input.mouseSprint = settings.controlMode === 'mouse' && e.detail >= 2;
+  }
 });
-window.addEventListener('mouseup', (e) => { if (e.button === 0) input.mouseDown = false; });
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) {
+    if (settings.controlMode === 'mouse' && !input.mousePassDown && !input.tackleQueued) {
+      clearTimeout(input.mouseReleaseTimer);
+      input.mouseReleaseTimer = setTimeout(() => {
+        input.mouseDown = false;
+        input.mousePassDown = false;
+      }, 280);
+    } else {
+      input.mouseDown = false;
+      input.mousePassDown = false;
+    }
+  }
+  if (e.button === 2) {
+    input.mouseRightDown = false;
+    input.mouseSprint = false;
+  }
+});
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 let canvasAimPointerId = null;
@@ -510,7 +549,11 @@ function resetTouchControls() {
 
 window.addEventListener('blur', () => {
   input.keys = {};
+  clearTimeout(input.mouseReleaseTimer);
   input.mouseDown = false;
+  input.mouseRightDown = false;
+  input.mouseSprint = false;
+  input.mousePassDown = false;
   resetTouchControls();
 });
 
@@ -709,8 +752,17 @@ function buildNormalizedInput(me, consumeTackle) {
   }
 
   const k = input.keys;
-  let mx = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
-  let my = (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0);
+  let mx = !touchInput.active && settings.controlMode === 'mouse' ? 0 : (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+  let my = !touchInput.active && settings.controlMode === 'mouse' ? 0 : (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0);
+  if (!touchInput.active && settings.controlMode === 'hybrid' && k.KeyW) {
+    const toward = Math.atan2(input.mouse.y - me.y, input.mouse.x - me.x);
+    mx = Math.cos(toward);
+    my = Math.sin(toward);
+  } else if (!touchInput.active && settings.controlMode === 'mouse' && input.mouseRightDown) {
+    const toward = Math.atan2(input.mouse.y - me.y, input.mouse.x - me.x);
+    mx = Math.cos(toward);
+    my = Math.sin(toward);
+  }
   const kl = Math.hypot(mx, my);
   if (kl) { mx /= kl; my /= kl; }
 
@@ -722,9 +774,11 @@ function buildNormalizedInput(me, consumeTackle) {
   }
 
   const touchSprint = settings.sprintMode === 'toggle' ? touchInput.sprintToggled : touchInput.sprintHeld;
-  const sprint = !!(k.ShiftLeft || k.ShiftRight || touchSprint);
+  const keyboardSprint = settings.controlMode !== 'mouse' || touchInput.active;
+  const sprint = !!((keyboardSprint && (k.ShiftLeft || k.ShiftRight)) || touchSprint || input.mouseSprint);
   const aimAng = computeLocalAim(me);
-  const passHeld = !!(k.Space || touchInput.passDown);
+  const keyboardActions = settings.controlMode !== 'mouse' || touchInput.active;
+  const passHeld = !!((keyboardActions && k.Space) || touchInput.passDown || input.mousePassDown);
   const shotHeld = !!(input.mouseDown || touchInput.shootDown);
   const tackleQueued = !!input.tackleQueued;
   if (consumeTackle) input.tackleQueued = false;
@@ -1203,8 +1257,10 @@ function setSegValue(id, value) {
 function refreshControlVisibility() {
   const showHud = app.mode === 'play' && !app.paused && !app.settingsOpen;
   const showTouch = app.settingsOpen || (app.mode === 'play' && !app.paused && touchInput.active && menu.humanTeam !== 'spectate');
+  if (!showHud) $('reactionTray').dataset.open = 'false';
   $('hudActions').classList.toggle('hidden', !showHud);
   $('touchControls').classList.toggle('hidden', !showTouch);
+  $('reactionTray').classList.toggle('hidden', !showHud || $('reactionTray').dataset.open !== 'true');
 }
 
 function syncSettingsUI() {
@@ -1222,6 +1278,14 @@ function syncSettingsUI() {
   setSegValue('optTouchMode', settings.touchMode);
   setSegValue('optJoyMode', settings.joyMode);
   setSegValue('optSprintMode', settings.sprintMode);
+  setSegValue('optControlMode', settings.controlMode);
+  const help = {
+    keyboard: 'WASD move · Mouse aim and shoot · Space pass · E tackle or dive',
+    hybrid: 'Hold W to move toward the pointer · Mouse aim and shoot · Space pass · E tackle or dive',
+    mouse: 'Hold right mouse and move to guide · Double-click and hold right to sprint · Left drag shoots · Double-click left to pass or tackle',
+  };
+  $('controlModeHelp').textContent = help[settings.controlMode] || help.hybrid;
+  $('desktopControlSetting').classList.toggle('hidden', view.isMobile);
   $('optExtraBtns').checked = !!settings.extraBtns;
   $('optAutoLandscape').checked = !!settings.autoLandscape;
 
@@ -1471,6 +1535,21 @@ bindSegGroup('optSprintMode', (val) => {
   saveSettings();
 });
 
+bindSegGroup('optControlMode', (val) => {
+  settings.controlMode = val;
+  clearTimeout(input.mouseReleaseTimer);
+  input.keys = {};
+  input.mouseDown = false;
+  input.mouseRightDown = false;
+  input.mouseSprint = false;
+  input.mousePassDown = false;
+  input.tackleQueued = false;
+  net.lastSentSig = '';
+  net.lastActionSig = '';
+  saveSettings();
+  syncSettingsUI();
+});
+
 $('optExtraBtns').addEventListener('change', (e) => {
   settings.extraBtns = e.target.checked;
   applyControlStyles();
@@ -1616,6 +1695,12 @@ window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   if (app.settingsOpen && e.code === 'Escape') { closeSettings(); return; }
+  if (app.mode === 'play' && !app.paused && e.code === 'KeyT' && !e.repeat) {
+    $('reactionTray').dataset.open = $('reactionTray').dataset.open === 'true' ? 'false' : 'true';
+    refreshControlVisibility();
+    markActivity();
+    return;
+  }
   if (app.mode === 'menu') {
     if (e.code === 'KeyQ') {
       menu.formations[0] = formationKeys[(formationKeys.indexOf(menu.formations[0]) + 1) % formationKeys.length];
@@ -1629,7 +1714,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') { setPaused(!app.paused); return; }
   if (e.code === 'KeyB') { app.debug = !app.debug; return; }
   if (app.paused) return;
-  if (e.code === 'KeyE' && !e.repeat) input.tackleQueued = true;
+  markActivity();
+  if (e.code === 'KeyE' && !e.repeat && (settings.controlMode !== 'mouse' || touchInput.active)) input.tackleQueued = true;
   input.keys[e.code] = true;
 });
 window.addEventListener('keyup', (e) => { input.keys[e.code] = false; });
@@ -1730,6 +1816,61 @@ function sendNet(obj) {
   net.ws.send(JSON.stringify(obj));
 }
 
+let lastActivitySentAt = 0;
+function markActivity() {
+  if (app.mode !== 'play') return;
+  const now = Date.now();
+  if (now - lastActivitySentAt < 400) return;
+  lastActivitySentAt = now;
+  sendNet({ type: 'activity' });
+}
+
+let reactionToastTimer = null;
+function showReactionToast(content, emoji = false) {
+  const toast = $('reactionToast');
+  toast.textContent = content;
+  toast.classList.toggle('emoji-toast', emoji);
+  toast.classList.remove('hidden');
+  toast.style.animation = 'none';
+  void toast.offsetWidth;
+  toast.style.animation = '';
+  clearTimeout(reactionToastTimer);
+  reactionToastTimer = setTimeout(() => toast.classList.add('hidden'), 1800);
+}
+
+$('reactionBtn').addEventListener('click', () => {
+  if (app.mode !== 'play' || app.paused) return;
+  const tray = $('reactionTray');
+  tray.dataset.open = tray.dataset.open === 'true' ? 'false' : 'true';
+  refreshControlVisibility();
+  markActivity();
+});
+$('reactionTray').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-reaction]');
+  if (!btn) return;
+  sendNet({ type: 'reaction', emoji: btn.dataset.reaction });
+  $('reactionTray').dataset.open = 'false';
+  refreshControlVisibility();
+  markActivity();
+});
+
+document.addEventListener('pointerdown', () => markActivity(), { passive: true });
+document.addEventListener('pointermove', (e) => {
+  if (e.buttons || e.pointerType !== 'mouse') markActivity();
+}, { passive: true });
+window.addEventListener('pagehide', () => {
+  net.leaving = true;
+  if (net.ws && net.ws.readyState === WebSocket.OPEN) {
+    try { net.ws.send(JSON.stringify({ type: 'leave' })); } catch (_) {}
+    net.ws.close(1000, 'Page closed');
+  }
+});
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  net.leaving = false;
+  connectRoom(net.roomId);
+});
+
 function connectRoom(roomId) {
   if (net.reconnectTimer) {
     clearTimeout(net.reconnectTimer);
@@ -1799,6 +1940,18 @@ function connectRoom(roomId) {
       case 'state':
         if (msg.snapshot) applySnapshot(msg.snapshot);
         break;
+      case 'reaction':
+        showReactionToast(msg.emoji, true);
+        break;
+      case 'player_afk':
+        showReactionToast(`${msg.playerName} is idle — AI is playing`);
+        break;
+      case 'player_active':
+        showReactionToast(`${msg.playerName} is back`);
+        break;
+      case 'player_left':
+        showReactionToast(`${msg.playerName} left the match`);
+        break;
       case 'slot_rejected':
         refreshRoles();
         break;
@@ -1809,6 +1962,7 @@ function connectRoom(roomId) {
     if (net.ws !== ws) return;
     net.connected = false;
     updateConnectionBadge();
+    if (net.leaving) return;
     net.reconnectTimer = setTimeout(() => connectRoom(net.roomId), 1500);
   };
 
@@ -2334,6 +2488,18 @@ function connectRoomWithIntent(roomId, intent = 'join') {
       case 'state':
         if (msg.snapshot) applySnapshot(msg.snapshot);
         break;
+      case 'reaction':
+        showReactionToast(msg.emoji, true);
+        break;
+      case 'player_afk':
+        showReactionToast(`${msg.playerName} is idle — AI is playing`);
+        break;
+      case 'player_active':
+        showReactionToast(`${msg.playerName} is back`);
+        break;
+      case 'player_left':
+        showReactionToast(`${msg.playerName} left the match`);
+        break;
       case 'slot_rejected':
         refreshRoles();
         break;
@@ -2344,6 +2510,7 @@ function connectRoomWithIntent(roomId, intent = 'join') {
     if (net.ws !== ws) return;
     net.connected = false;
     updateConnectionBadge();
+    if (net.leaving) return;
     if (flowState.expiredRooms.has(net.roomId) || ev.code === 4410) {
       return;
     }
