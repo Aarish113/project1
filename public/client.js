@@ -205,6 +205,7 @@ function updateCamera(S, prevS, a, dt) {
     activePlayers.push({
       x: canInterp ? lerp(previous.x, player.x, a) : player.x,
       y: canInterp ? lerp(previous.y, player.y, a) : player.y,
+      team: player.team,
     });
   });
 
@@ -220,13 +221,20 @@ function updateCamera(S, prevS, a, dt) {
     const ys = activePlayers.map((player) => player.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs);
     const minY = Math.min(...ys), maxY = Math.max(...ys);
-    const framePadding = 140;
-    const frameW = Math.max(1, maxX - minX + framePadding);
-    const frameH = Math.max(1, maxY - minY + framePadding);
-    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
-    view.zoom = Math.min(1.6, fitZoom);
     fx = (minX + maxX) / 2;
     fy = (minY + maxY) / 2;
+    const frameXs = [...xs];
+    const frameYs = [...ys];
+    for (const team of new Set(activePlayers.map((player) => player.team))) {
+      const goalX = S.attackDir[team] === 1 ? CFG.FX1 : CFG.FX0;
+      frameXs.push(goalX);
+      frameYs.push(CY - CFG.GOAL_HALF, CY + CFG.GOAL_HALF);
+    }
+    const framePadding = 140;
+    const frameW = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameXs) - fx), Math.abs(Math.max(...frameXs) - fx)) + framePadding);
+    const frameH = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameYs) - fy), Math.abs(Math.max(...frameYs) - fy)) + framePadding);
+    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
+    view.zoom = Math.min(1.6, fitZoom);
   } else {
     view.zoom = 1.6;
   }
