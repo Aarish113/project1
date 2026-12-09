@@ -27,7 +27,19 @@
           <rect x="14" y="5" width="4" height="14" rx="1.2"></rect>
         </svg>
       </button>
+      <button type="button" id="reactionBtn" class="hud-icon-btn reaction-open-btn" aria-label="Open reactions" title="Reactions (T)">😊</button>
     </div>
+
+    <div id="reactionTray" class="reaction-tray hidden" role="group" aria-label="Match reactions">
+      <button type="button" data-reaction="👏" aria-label="Clapping">👏</button>
+      <button type="button" data-reaction="🙌" aria-label="Raised hands">🙌</button>
+      <button type="button" data-reaction="❤️" aria-label="Heart">❤️</button>
+      <button type="button" data-reaction="⚽" aria-label="Soccer ball">⚽</button>
+      <button type="button" data-reaction="🥅" aria-label="Goal net">🥅</button>
+      <button type="button" data-reaction="😠" aria-label="Angry face">😠</button>
+      <button type="button" data-reaction="🎉" aria-label="Party popper">🎉</button>
+    </div>
+    <div id="reactionToast" class="reaction-toast hidden" aria-live="polite"></div>
 
     <!-- Mobile Touch Controls -->
     <div id="touchControls" class="touch-controls hidden" aria-hidden="true">
@@ -361,6 +373,15 @@
         </div>
 
         <div class="settings-grid">
+          <div class="setting-row desktop-control-setting" id="desktopControlSetting">
+            <span class="setting-label">PC Control Mode</span>
+            <div id="optControlMode" class="seg-group control-mode-group">
+              <button type="button" class="seg-btn" data-value="keyboard">Keyboard only</button>
+              <button type="button" class="seg-btn" data-value="hybrid">Keyboard + mouse</button>
+              <button type="button" class="seg-btn" data-value="mouse">Mouse only</button>
+            </div>
+            <small id="controlModeHelp" class="control-mode-help"></small>
+          </div>
           <div class="setting-row">
             <div class="setting-meta">
               <span class="setting-label">Controls Opacity</span>
