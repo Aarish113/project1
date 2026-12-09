@@ -522,6 +522,8 @@ function executePass(S, p, target) {
 
 function startTackle(S, p) {
   if (p.tackleCd > 0 || p.stun > 0 || p.lunge > 0 || S.controller === p) return;
+  const moveLength = Math.hypot(p.moveX, p.moveY);
+  if (moveLength > 0.05) p.dir = Math.atan2(p.moveY, p.moveX);
   p.tackleCd = CFG.TACKLE_COOLDOWN;
   p.lunge = CFG.TACKLE_TIME;
   p.lungeKind = 'tackle';
@@ -1126,7 +1128,7 @@ function humanControl(S, p, rawInp, dt) {
     inp.tackleQueued = false;
     if (S.phase === 'play') {
       if (p.role === 'GK' && inOwnBox(S, p.team, p)) startDive(p, p.aimAng);
-      else { p.dir = p.aimAng; startTackle(S, p); }
+      else startTackle(S, p);
     }
   }
 }
