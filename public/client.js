@@ -306,7 +306,6 @@ const input = {
   mouseRightDown: false,
   mouseSprint: false,
   mousePassDown: false,
-  mouseReleaseTimer: null,
 };
 
 const touchInput = {
@@ -459,13 +458,12 @@ canvas.addEventListener('mousedown', (e) => {
   if (app.mode !== 'play' || app.paused) return;
   markActivity();
   if (e.button === 0) {
-    clearTimeout(input.mouseReleaseTimer);
-    if (settings.controlMode === 'mouse' && e.detail >= 2) {
-      input.mouseDown = false;
-      const me = myPlayer(app.S);
-      if (me && app.S?.controllerId === me.id) input.mousePassDown = true;
-      else input.tackleQueued = true;
-    } else input.mouseDown = true;
+    input.mouseDown = true;
+  }
+  if (e.button === 1 && settings.controlMode === 'mouse') {
+    e.preventDefault();
+    const me = myPlayer(app.S);
+    if (me && app.S?.controllerId === me.id) input.mousePassDown = true;
   }
   if (e.button === 2) {
     input.mouseRightDown = true;
@@ -473,24 +471,20 @@ canvas.addEventListener('mousedown', (e) => {
   }
 });
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 0) {
-    if (settings.controlMode === 'mouse' && !input.mousePassDown && !input.tackleQueued) {
-      clearTimeout(input.mouseReleaseTimer);
-      input.mouseReleaseTimer = setTimeout(() => {
-        input.mouseDown = false;
-        input.mousePassDown = false;
-      }, 280);
-    } else {
-      input.mouseDown = false;
-      input.mousePassDown = false;
-    }
-  }
+  if (e.button === 0) input.mouseDown = false;
+  if (e.button === 1) input.mousePassDown = false;
   if (e.button === 2) {
     input.mouseRightDown = false;
     input.mouseSprint = false;
   }
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => {
+  if (settings.controlMode !== 'mouse' || app.mode !== 'play' || app.paused) return;
+  e.preventDefault();
+  input.tackleQueued = true;
+  markActivity();
+}, { passive: false });
 
 let canvasAimPointerId = null;
 canvas.addEventListener('pointerdown', (e) => {
@@ -549,7 +543,6 @@ function resetTouchControls() {
 
 window.addEventListener('blur', () => {
   input.keys = {};
-  clearTimeout(input.mouseReleaseTimer);
   input.mouseDown = false;
   input.mouseRightDown = false;
   input.mouseSprint = false;
@@ -1295,7 +1288,7 @@ function syncSettingsUI() {
   const help = {
     keyboard: 'WASD move · Mouse aim and shoot · Space pass · E tackle or dive',
     hybrid: 'Hold W to move toward the pointer · Mouse aim and shoot · Space pass · E tackle or dive',
-    mouse: 'Hold right mouse and move to guide · Double-click and hold right to sprint · Left drag shoots · Double-click left to pass or tackle',
+    mouse: 'Hold right-click and move to guide; double-right-click and hold to sprint · Hold left button to charge a shot and move the pointer to aim until release · Click the scroll wheel to pass; scroll to tackle or dive',
   };
   $('controlModeHelp').textContent = help[settings.controlMode] || help.hybrid;
   $('desktopControlSetting').classList.toggle('hidden', view.isMobile);
@@ -1550,7 +1543,6 @@ bindSegGroup('optSprintMode', (val) => {
 
 bindSegGroup('optControlMode', (val) => {
   settings.controlMode = val;
-  clearTimeout(input.mouseReleaseTimer);
   input.keys = {};
   input.mouseDown = false;
   input.mouseRightDown = false;
@@ -1585,7 +1577,6 @@ $('resetSettingsBtn').addEventListener('click', () => {
 
 $('menuSettingsBtn').addEventListener('click', () => openSettings('menu'));
 $('pauseSettingsBtn').addEventListener('click', () => openSettings('pause'));
-$('mobileSettingsBtn').addEventListener('click', () => openSettings('play'));
 $('closeSettingsBtn').addEventListener('click', closeSettings);
 $('mobilePauseBtn').addEventListener('click', () => setPaused(true));
 
@@ -1879,6 +1870,11 @@ function showReactionToast(content, emoji = false) {
 }
 
 const reactionButtons = [...$('reactionTray').querySelectorAll('[data-reaction]')];
+const reactionOpenShortcut = document.createElement('span');
+reactionOpenShortcut.className = 'hud-shortcut';
+reactionOpenShortcut.setAttribute('aria-hidden', 'true');
+reactionOpenShortcut.textContent = 'T';
+$('reactionBtn').appendChild(reactionOpenShortcut);
 reactionButtons.forEach((button, index) => {
   const emoji = button.textContent;
   const emojiLabel = button.getAttribute('aria-label') || 'Reaction';
