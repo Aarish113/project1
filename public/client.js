@@ -197,24 +197,47 @@ function updateCamera(S, prevS, a, dt) {
     return;
   }
 
-  const me = (S.players || []).find((pl) => pl.clientId === net.clientId);
-  const meIdx = me ? (S.players || []).indexOf(me) : -1;
-  const prevMe = (meIdx >= 0) ? prevS?.players?.[meIdx] : null;
-  const meX = (prevMe && me && Math.hypot(me.x - prevMe.x, me.y - prevMe.y) < 120) ? lerp(prevMe.x, me.x, a) : (me ? me.x : null);
-  const meY = (prevMe && me && Math.hypot(me.x - prevMe.x, me.y - prevMe.y) < 120) ? lerp(prevMe.y, me.y, a) : (me ? me.y : null);
+  const activePlayers = [];
+  S.players.forEach((player, index) => {
+    if (player.clientId === null) return;
+    const previous = prevS?.players?.[index];
+    const canInterp = previous && previous.id === player.id && Math.hypot(player.x - previous.x, player.y - previous.y) < 120;
+    activePlayers.push({
+      x: canInterp ? lerp(previous.x, player.x, a) : player.x,
+      y: canInterp ? lerp(previous.y, player.y, a) : player.y,
+      team: player.team,
+    });
+  });
 
   const b = S.ball;
   const prevB = prevS?.ball;
   const bx = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.x, b.x, a) : b.x;
   const by = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.y, b.y, a) : b.y;
 
-  // Track the human player when present; fall back to the ball.
-  let fx = (meX != null) ? meX : bx;
-  let fy = (meY != null) ? meY : by;
-  // Clamp so the camera never shows more than 30px beyond the field at edges/corners.
-  fx = clamp(fx, CFG.FX0 - 30, CFG.FX1 + 30);
-  fy = clamp(fy, CFG.FY0 - 30, CFG.FY1 + 30);
-  view.zoom = 1.6;
+  let fx = bx;
+  let fy = by;
+  if (activePlayers.length) {
+    const xs = activePlayers.map((player) => player.x);
+    const ys = activePlayers.map((player) => player.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    fx = (minX + maxX) / 2;
+    fy = (minY + maxY) / 2;
+    const frameXs = [...xs];
+    const frameYs = [...ys];
+    for (const team of new Set(activePlayers.map((player) => player.team))) {
+      const goalX = S.attackDir[team] === 1 ? CFG.FX1 : CFG.FX0;
+      frameXs.push(goalX);
+      frameYs.push(CY - CFG.GOAL_HALF, CY + CFG.GOAL_HALF);
+    }
+    const framePadding = 140;
+    const frameW = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameXs) - fx), Math.abs(Math.max(...frameXs) - fx)) + framePadding);
+    const frameH = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameYs) - fy), Math.abs(Math.max(...frameYs) - fy)) + framePadding);
+    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
+    view.zoom = Math.min(1.6, fitZoom);
+  } else {
+    view.zoom = 1.6;
+  }
 
   if (!camInit) {
     view.camX = fx;
@@ -359,7 +382,7 @@ function resize() {
     appShell.style.transform = '';
   }
 
-  view.dpr = window.devicePixelRatio || 1;
+  view.dpr = Math.min(window.devicePixelRatio || 1, view.isMobile ? 1.5 : 1.75);
   canvas.width = Math.floor(view.w * view.dpr);
   canvas.height = Math.floor(view.h * view.dpr);
   view.scale = Math.min(canvas.width / CFG.W, canvas.height / CFG.H);
@@ -717,11 +740,9 @@ function buildNormalizedInput(me, consumeTackle) {
   }
 
   const k = input.keys;
-  let mx = 0, my = 0;
-  if (!touchInput.active && settings.controlMode === 'keyboard') {
-    mx = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
-    my = (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0);
-  } else if (!touchInput.active && settings.controlMode === 'hybrid' && k.KeyW) {
+  let mx = !touchInput.active && settings.controlMode === 'mouse' ? 0 : (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+  let my = !touchInput.active && settings.controlMode === 'mouse' ? 0 : (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0);
+  if (!touchInput.active && settings.controlMode === 'hybrid' && k.KeyW) {
     const toward = Math.atan2(input.mouse.y - me.y, input.mouse.x - me.x);
     mx = Math.cos(toward);
     my = Math.sin(toward);
@@ -2024,8 +2045,11 @@ function frame(now) {
     ? clamp((now - net.snapTime) / Math.max(16, net.snapInterval), 0, 1)
     : 1;
 
-  updateCamera(S, net.prevSnap, a, dt);
-  render(S, net.prevSnap, a, app.debug);
+  const preloaderEl = $('preloader');
+  if (!preloaderEl || preloaderEl.classList.contains('hidden')) {
+    updateCamera(S, net.prevSnap, a, dt);
+    render(S, net.prevSnap, a, app.debug);
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -2734,13 +2758,34 @@ $('tutorialSettingsBtn')?.addEventListener('click', () => {
   $('menu').classList.add('hidden');
 
   const preloader = $('preloader');
+  const bar = $('preloaderBar');
+  const pctEl = $('preloaderPct');
+  const statusEl = $('preloaderStatus');
   const startedAt = performance.now();
-  const minPreloadMs = 950;
+  const minPreloadMs = 450;
+  let done = false;
+  let pct = 0;
+
+  const tickBar = () => {
+    if (done) return;
+    const elapsed = performance.now() - startedAt;
+    pct = Math.min(96, Math.round((elapsed / minPreloadMs) * 96));
+    if (bar) bar.style.width = `${pct}%`;
+    if (pctEl) pctEl.textContent = `Loading ${pct}%`;
+    if (pct < 96) requestAnimationFrame(tickBar);
+  };
+  requestAnimationFrame(tickBar);
 
   const finishPreloader = () => {
+    if (done) return;
     const elapsed = performance.now() - startedAt;
     const wait = Math.max(0, minPreloadMs - elapsed);
     setTimeout(() => {
+      if (done) return;
+      done = true;
+      if (bar) bar.style.width = '100%';
+      if (pctEl) pctEl.textContent = 'Loading 100%';
+      if (statusEl) statusEl.textContent = 'READY';
       if (savedSkip) {
         fadeTransitionOverlay(preloader, $('roomScreen') || $('menu'));
       } else {
@@ -2754,6 +2799,6 @@ $('tutorialSettingsBtn')?.addEventListener('click', () => {
     finishPreloader();
   } else {
     window.addEventListener('load', finishPreloader, { once: true });
-    setTimeout(finishPreloader, 2200); // safety fallback
+    setTimeout(finishPreloader, 1200); // safety fallback
   }
 })();
