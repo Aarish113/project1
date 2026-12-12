@@ -197,47 +197,24 @@ function updateCamera(S, prevS, a, dt) {
     return;
   }
 
-  const activePlayers = [];
-  S.players.forEach((player, index) => {
-    if (player.clientId === null) return;
-    const previous = prevS?.players?.[index];
-    const canInterp = previous && previous.id === player.id && Math.hypot(player.x - previous.x, player.y - previous.y) < 120;
-    activePlayers.push({
-      x: canInterp ? lerp(previous.x, player.x, a) : player.x,
-      y: canInterp ? lerp(previous.y, player.y, a) : player.y,
-      team: player.team,
-    });
-  });
+  const me = (S.players || []).find((pl) => pl.clientId === net.clientId);
+  const meIdx = me ? (S.players || []).indexOf(me) : -1;
+  const prevMe = (meIdx >= 0) ? prevS?.players?.[meIdx] : null;
+  const meX = (prevMe && me && Math.hypot(me.x - prevMe.x, me.y - prevMe.y) < 120) ? lerp(prevMe.x, me.x, a) : (me ? me.x : null);
+  const meY = (prevMe && me && Math.hypot(me.x - prevMe.x, me.y - prevMe.y) < 120) ? lerp(prevMe.y, me.y, a) : (me ? me.y : null);
 
   const b = S.ball;
   const prevB = prevS?.ball;
   const bx = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.x, b.x, a) : b.x;
   const by = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.y, b.y, a) : b.y;
 
-  let fx = bx;
-  let fy = by;
-  if (activePlayers.length) {
-    const xs = activePlayers.map((player) => player.x);
-    const ys = activePlayers.map((player) => player.y);
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const minY = Math.min(...ys), maxY = Math.max(...ys);
-    fx = (minX + maxX) / 2;
-    fy = (minY + maxY) / 2;
-    const frameXs = [...xs];
-    const frameYs = [...ys];
-    for (const team of new Set(activePlayers.map((player) => player.team))) {
-      const goalX = S.attackDir[team] === 1 ? CFG.FX1 : CFG.FX0;
-      frameXs.push(goalX);
-      frameYs.push(CY - CFG.GOAL_HALF, CY + CFG.GOAL_HALF);
-    }
-    const framePadding = 140;
-    const frameW = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameXs) - fx), Math.abs(Math.max(...frameXs) - fx)) + framePadding);
-    const frameH = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameYs) - fy), Math.abs(Math.max(...frameYs) - fy)) + framePadding);
-    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
-    view.zoom = Math.min(1.6, fitZoom);
-  } else {
-    view.zoom = 1.6;
-  }
+  // Track the human player when present; fall back to the ball.
+  let fx = (meX != null) ? meX : bx;
+  let fy = (meY != null) ? meY : by;
+  // Clamp so the camera never shows more than 30px beyond the field at edges/corners.
+  fx = clamp(fx, CFG.FX0 - 30, CFG.FX1 + 30);
+  fy = clamp(fy, CFG.FY0 - 30, CFG.FY1 + 30);
+  view.zoom = 1.6;
 
   if (!camInit) {
     view.camX = fx;
@@ -740,9 +717,11 @@ function buildNormalizedInput(me, consumeTackle) {
   }
 
   const k = input.keys;
-  let mx = !touchInput.active && settings.controlMode === 'mouse' ? 0 : (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
-  let my = !touchInput.active && settings.controlMode === 'mouse' ? 0 : (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0);
-  if (!touchInput.active && settings.controlMode === 'hybrid' && k.KeyW) {
+  let mx = 0, my = 0;
+  if (!touchInput.active && settings.controlMode === 'keyboard') {
+    mx = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+    my = (k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0);
+  } else if (!touchInput.active && settings.controlMode === 'hybrid' && k.KeyW) {
     const toward = Math.atan2(input.mouse.y - me.y, input.mouse.x - me.x);
     mx = Math.cos(toward);
     my = Math.sin(toward);
