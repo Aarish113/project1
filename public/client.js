@@ -12,7 +12,7 @@
 const CFG = {
   W: 1200, H: 800,
   FX0: 60, FX1: 1140, FY0: 60, FY1: 740,
-  GOAL_HALF: 66, GOAL_DEPTH: 28, POST_R: 4.5,
+  GOAL_HALF: 108, GOAL_DEPTH: 54, POST_R: 4.5,
   BOX_DEPTH: 170, BOX_HALF: 190,
   AREA_DEPTH: 60, AREA_HALF: 105,
   PEN_SPOT: 130, CENTER_R: 90,
@@ -234,7 +234,24 @@ function updateCamera(S, prevS, a, dt) {
     const frameW = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameXs) - fx), Math.abs(Math.max(...frameXs) - fx)) + framePadding);
     const frameH = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameYs) - fy), Math.abs(Math.max(...frameYs) - fy)) + framePadding);
     const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
-    view.zoom = Math.min(1.6, fitZoom);
+
+    // Slight extra zoom when charging a kick while in possession
+    let targetZoom = fitZoom;
+    const me = myPlayer(S);
+    if (me && me.charging && S.controllerId === me.id) {
+      targetZoom *= 1.15;
+    }
+
+    // Max zoom: field border 15px from canvas edge (this is the absolute max zoom)
+    const maxZoomW = canvas.width / (zBase * (CFG.FX1 - CFG.FX0 + 30));
+    const maxZoomH = canvas.height / (zBase * (CFG.FY1 - CFG.FY0 + 30));
+    const maxZoom = Math.min(maxZoomW, maxZoomH);
+
+    // Apply the zoom, respecting maxZoom as the absolute limit
+    view.zoom = Math.min(maxZoom, targetZoom);
+
+    // Ensure we don't zoom out further than maxZoom (if frame objects are very far apart)
+    if (view.zoom > maxZoom) view.zoom = maxZoom;
   } else {
     view.zoom = 1.6;
   }
