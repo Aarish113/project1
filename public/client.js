@@ -2225,29 +2225,109 @@ function renderTutorialForDevice() {
   const settingsBtn = $('tutorialSettingsBtn');
 
   if (isMobileLike) {
-    tag.textContent = 'MOBILE · VIRTUAL CONTROLS';
-    title.textContent = 'Touch Controls & Layout';
+    tag.textContent = 'MOBILE CONTROLS LAYOUT (Smart Touch HUD)';
+    title.textContent = 'TUTORIAL & CONTROLS';
     note.classList.remove('hidden');
     settingsBtn.classList.remove('hidden');
-  } else {
-    tag.textContent = 'LAPTOP / DESKTOP · KEYBOARD & MOUSE';
-    title.textContent = 'Key Functions & Match Moves';
-    note.classList.add('hidden');
-    settingsBtn.classList.add('hidden');
+    grid.innerHTML = `
+      <div class="tut-card">
+        <div class="tut-card-title">MOVEMENT</div>
+        <div class="tut-visual">
+          <svg viewBox="0 0 90 90" width="68" height="68" aria-hidden="true">
+            <circle cx="45" cy="45" r="38" fill="rgba(8,15,26,0.75)" stroke="rgba(34,211,238,0.6)" stroke-width="1.5" stroke-dasharray="12 5"/>
+            <circle cx="45" cy="45" r="26" fill="none" stroke="rgba(34,211,238,0.45)" stroke-width="1.5" stroke-dasharray="18 10"/>
+            <circle cx="45" cy="45" r="14" fill="rgba(34,211,238,0.75)" stroke="#e0f2fe" stroke-width="1.5"/>
+          </svg>
+          <span class="tut-sub">DRAG JOYSTICK TO MOVE &amp; DRIBBLE</span>
+        </div>
+        <span class="tut-sub">TAP SPRINT TO BURST</span>
+      </div>
+      <div class="tut-card">
+        <div class="tut-card-title">SHOOTING &amp; POWER</div>
+        <div class="tut-visual">
+          <svg viewBox="0 0 110 90" width="96" height="76" aria-hidden="true">
+            <circle cx="42" cy="48" r="24" fill="rgba(180,83,9,0.5)" stroke="#fbbf24" stroke-width="2"/>
+            <text x="42" y="52" text-anchor="middle" fill="#fef3c7" font-size="9" font-weight="800">SHOOT</text>
+            <path d="M74 22 A34 34 0 0 1 82 36" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+            <path d="M84 40 A34 34 0 0 1 84 54" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+            <path d="M82 58 A34 34 0 0 1 74 72" fill="none" stroke="#f59e0b" stroke-width="5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <span class="tut-sub">HOLD &amp; DRAG SHOOT TO AIM, RELEASE TO FIRE</span>
+      </div>
+      <div class="tut-card">
+        <div class="tut-card-title">SHOT CURVE &amp; ANGLE</div>
+        <div class="tut-visual">
+          <svg viewBox="0 0 110 70" width="98" height="62" aria-hidden="true">
+            <path d="M16 52 Q55 12 94 24" fill="none" stroke="#22d3ee" stroke-width="2.5" stroke-dasharray="5 3"/>
+            <circle cx="16" cy="52" r="5" fill="#22d3ee"/>
+            <circle cx="94" cy="24" r="5" fill="#fbbf24"/>
+          </svg>
+        </div>
+        <span class="tut-sub">MOVE JOYSTICK WHILE CHARGING TO BEND SHOT</span>
+      </div>
+      <div class="tut-card">
+        <div class="tut-card-title">INTERACTION</div>
+        <div class="tut-visual">
+          <div class="tut-row"><span class="tut-keycap">PASS</span><span class="tut-row-label">PASS / THROUGH</span></div>
+          <div class="tut-row"><span class="tut-keycap">TACKLE</span><span class="tut-row-label">LUNGE / GK DIVE</span></div>
+        </div>
+        <span class="tut-sub">TAP OR HOLD PASS TO AIM</span>
+      </div>
+    `;
+    return;
   }
 
-  const cards = isMobileLike ? buildMobileControlCards() : DESKTOP_CONTROL_CARDS;
-  grid.innerHTML = cards.map((c) => `
-    <div class="glass-key-card">
-      <div class="glass-key-top">
-        <span class="glass-key-title">${c.title}</span>
-        <span class="keycap-pill ${c.tone}">${c.badge}</span>
+  tag.textContent = 'PC CONTROLS LAYOUT (Keyboard & Mouse)';
+  title.textContent = 'TUTORIAL & CONTROLS';
+  note.classList.add('hidden');
+  settingsBtn.classList.add('hidden');
+  grid.innerHTML = `
+    <div class="tut-card">
+      <div class="tut-card-title">MOVEMENT</div>
+      <div class="tut-visual">
+        <div class="tut-wasd">
+          <div class="tut-wasd-row"><span class="tut-keycap">W</span></div>
+          <div class="tut-wasd-row"><span class="tut-keycap">A</span><span class="tut-keycap">S</span><span class="tut-keycap">D</span></div>
+        </div>
+        <span class="tut-keycap wide">SHIFT</span>
       </div>
-      ${c.diagram}
-      <p class="glass-key-desc">${c.desc}</p>
-      <span class="glass-key-meta">${c.meta}</span>
+      <span class="tut-sub">HOLD TO SPRINT / WALK</span>
     </div>
-  `).join('');
+    <div class="tut-card">
+      <div class="tut-card-title">SHOOTING &amp; POWER</div>
+      <div class="tut-visual">
+        <svg viewBox="0 0 110 92" width="98" height="82" aria-hidden="true">
+          <rect x="24" y="16" width="36" height="58" rx="18" fill="#1e293b" stroke="#64748b" stroke-width="2"/>
+          <path d="M24 36 H60" stroke="#475569" stroke-width="1.5"/>
+          <path d="M42 16 V36" stroke="#475569" stroke-width="1.5"/>
+          <path d="M25 35 V34 A17 17 0 0 1 41 17 V35 Z" fill="#38bdf8" opacity="0.88"/>
+          <path d="M42 6 V16" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+          <path d="M72 20 A34 34 0 0 1 82 34" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+          <path d="M84 38 A34 34 0 0 1 84 52" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+          <path d="M82 56 A34 34 0 0 1 74 68" fill="none" stroke="#f59e0b" stroke-width="5" stroke-linecap="round"/>
+          <path d="M71 71 A34 34 0 0 1 64 76" fill="none" stroke="#ef4444" stroke-width="5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <span class="tut-sub">HOLD [LEFT CLICK] TO POWER UP SHOT · RELEASE TO SHOOT</span>
+    </div>
+    <div class="tut-card">
+      <div class="tut-card-title">SHOT CURVE &amp; ANGLE</div>
+      <div class="tut-visual">
+        <div class="tut-row"><span class="tut-keycap">W</span><span class="tut-row-label">TOP / HIGH SHOT</span></div>
+        <div class="tut-row"><span class="tut-keycap">S</span><span class="tut-row-label">LOW / DRIVEN SHOT</span></div>
+      </div>
+      <span class="tut-sub">PRESS W OR S WHILE SHOOTING TO AIM HEIGHT</span>
+    </div>
+    <div class="tut-card">
+      <div class="tut-card-title">INTERACTION</div>
+      <div class="tut-visual">
+        <div class="tut-row"><span class="tut-keycap">E</span><span class="tut-row-label">TACKLE / INTERCEPT</span></div>
+        <div class="tut-row"><span class="tut-keycap wide">SPACE</span><span class="tut-row-label">PASS / THROUGH</span></div>
+      </div>
+      <span class="tut-sub">AIM WITH MOUSE CURSOR</span>
+    </div>
+  `;
 }
 
 function fadeTransitionOverlay(hideEl, showEl, onShown) {
@@ -2298,9 +2378,14 @@ function generateRoomCode() {
 }
 
 function hideAllFlowScreens() {
-  ['tutorial', 'roomScreen', 'customizerScreen', 'quickJoinScreen', 'lineupScreen', 'menu', 'fulltime'].forEach((id) => {
+  ['tutorial', 'modeScreen', 'roomScreen', 'customizerScreen', 'quickJoinScreen', 'lineupScreen', 'menu', 'fulltime'].forEach((id) => {
     $(id)?.classList.add('hidden');
   });
+}
+
+function openModeScreen() {
+  hideAllFlowScreens();
+  fadeTransitionOverlay(null, $('modeScreen'));
 }
 
 function openRoomScreen(prefillMsg = '') {
@@ -2311,7 +2396,7 @@ function openRoomScreen(prefillMsg = '') {
 }
 
 function enterRoomFlow() {
-  openRoomScreen();
+  openModeScreen();
 }
 
 function ensureFormationEntry(rawStr) {
@@ -2567,6 +2652,25 @@ function connectRoomWithIntent(roomId, intent = 'join') {
   };
 }
 
+$('modeMultiplayerBtn')?.addEventListener('click', () => {
+  fadeTransitionOverlay($('modeScreen'), $('roomScreen'));
+  openRoomScreen();
+});
+
+$('modeSingleplayerBtn')?.addEventListener('click', () => {
+  const soloRoom = generateRoomCode();
+  flowState.isNewRoom = true;
+  flowState.roomName = soloRoom;
+  flowState.maxHumans = 1;
+  connectRoomWithIntent(soloRoom, 'create');
+  renderCustomizerUI();
+  fadeTransitionOverlay($('modeScreen'), $('customizerScreen'));
+});
+
+$('backToModesFromRoomBtn')?.addEventListener('click', () => {
+  fadeTransitionOverlay($('roomScreen'), $('modeScreen'));
+});
+
 $('randomRoomBtn')?.addEventListener('click', () => {
   $('entryRoomInput').value = generateRoomCode();
   setRoomStatus('Generated a fresh room name.');
@@ -2740,6 +2844,11 @@ function completeTutorial(skipped) {
 
 $('skipTutorialBtn')?.addEventListener('click', () => completeTutorial(true));
 $('continueFromTutorialBtn')?.addEventListener('click', () => completeTutorial(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('tutorial') && !$('tutorial').classList.contains('hidden')) {
+    completeTutorial(true);
+  }
+});
 $('tutorialSettingsBtn')?.addEventListener('click', () => {
   $('tutorial').classList.add('hidden');
   openSettings('menu');
@@ -2762,7 +2871,7 @@ $('tutorialSettingsBtn')?.addEventListener('click', () => {
   const pctEl = $('preloaderPct');
   const statusEl = $('preloaderStatus');
   const startedAt = performance.now();
-  const minPreloadMs = 450;
+  const minPreloadMs = 3000;
   let done = false;
   let pct = 0;
 
@@ -2787,7 +2896,7 @@ $('tutorialSettingsBtn')?.addEventListener('click', () => {
       if (pctEl) pctEl.textContent = 'Loading 100%';
       if (statusEl) statusEl.textContent = 'READY';
       if (savedSkip) {
-        fadeTransitionOverlay(preloader, $('roomScreen') || $('menu'));
+        fadeTransitionOverlay(preloader, $('modeScreen') || $('roomScreen') || $('menu'));
       } else {
         renderTutorialForDevice();
         fadeTransitionOverlay(preloader, $('tutorial'));

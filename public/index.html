@@ -40,10 +40,12 @@
     <div id="touchControls" class="touch-controls hidden" aria-hidden="true">
       <div id="joystickZone" class="joystick-zone">
         <div id="joystickBase" class="joystick-base">
-          <span class="joy-tick joy-n"></span>
-          <span class="joy-tick joy-s"></span>
-          <span class="joy-tick joy-w"></span>
-          <span class="joy-tick joy-e"></span>
+          <svg class="joy-hud-svg" viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="54" fill="none" stroke="rgba(34,211,238,0.28)" stroke-width="1.5" stroke-dasharray="14 6 4 6" />
+            <circle cx="60" cy="60" r="42" fill="none" stroke="rgba(34,211,238,0.55)" stroke-width="2" stroke-dasharray="32 18 16 14" />
+            <path d="M60 4 L60 14 M60 106 L60 116 M4 60 L14 60 M106 60 L116 60" stroke="rgba(224,242,254,0.75)" stroke-width="2" stroke-linecap="round" />
+            <polygon points="60,46 74,60 60,74 46,60" fill="none" stroke="rgba(224,242,254,0.45)" stroke-width="1.2" />
+          </svg>
           <div id="joystickKnob" class="joystick-knob"></div>
         </div>
       </div>
@@ -51,19 +53,21 @@
       <div id="actionCluster" class="action-cluster">
         <div id="extraButtons" class="extra-buttons">
           <button type="button" id="tackleBtn" class="touch-btn touch-btn-sm touch-tackle">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l6-6 4 4 6-8" /><path d="M16 7h4v4" /></svg>
             <span class="btn-label">TACKLE</span>
           </button>
           <button type="button" id="passBtn" class="touch-btn touch-btn-sm touch-pass">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="M13 6l6 6-6 6" /></svg>
             <span class="btn-label">PASS</span>
           </button>
         </div>
         <div class="main-buttons">
           <button type="button" id="sprintBtn" class="touch-btn touch-sprint">
-            <span class="btn-icon">⚡</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" /></svg>
             <span class="btn-label">SPRINT</span>
           </button>
           <button type="button" id="shootBtn" class="touch-btn touch-shoot">
-            <span class="btn-icon">⚽</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7l4 3-1.5 4.5h-5L8 10z" /></svg>
             <span class="btn-label">SHOOT</span>
           </button>
         </div>
@@ -90,12 +94,12 @@
       <div class="panel glass-panel tutorial-panel">
         <div class="tutorial-head">
           <div>
-            <span id="tutorialDeviceTag" class="team-badge you">CONTROLS</span>
-            <h1 id="tutorialTitle" class="tutorial-heading">Matchday Controls</h1>
+            <span id="tutorialDeviceTag" class="team-badge you">PC CONTROLS LAYOUT</span>
+            <h1 id="tutorialTitle" class="tutorial-heading">TUTORIAL &amp; CONTROLS</h1>
           </div>
           <div class="tutorial-head-actions">
             <button type="button" id="tutorialSettingsBtn" class="icon-pill-btn hidden">⚙ Touch Settings</button>
-            <button type="button" id="skipTutorialBtn" class="skip-btn">Skip Tutorial →</button>
+            <button type="button" id="skipTutorialBtn" class="skip-btn">SKIP TUTORIAL / [ESC]</button>
           </div>
         </div>
 
@@ -112,7 +116,37 @@
             <input type="checkbox" id="rememberSkipTutorial" />
           </label>
           <button type="button" id="continueFromTutorialBtn" class="primary-btn tutorial-continue">
-            Continue to Room
+            ENTER MATCH
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 0: Mode Select (Multiplayer / Single Player) -->
+    <div id="modeScreen" class="overlay hidden">
+      <div class="panel glass-panel mode-panel">
+        <div class="panel-head-row">
+          <h1>Select Game Mode</h1>
+          <span class="team-badge you">FIPC 5V5</span>
+        </div>
+        <div class="mode-grid">
+          <button type="button" id="modeMultiplayerBtn" class="mode-card is-primary">
+            <div class="mode-card-icons">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span class="mode-card-divider"></span>
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            </div>
+            <span class="mode-card-title">MULTIPLAYER</span>
+            <span class="mode-card-sub">Create or Join Online Room</span>
+          </button>
+          <button type="button" id="modeSingleplayerBtn" class="mode-card">
+            <div class="mode-card-icons">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+              <span class="mode-card-divider"></span>
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </div>
+            <span class="mode-card-title">SINGLE PLAYER</span>
+            <span class="mode-card-sub">Solo Match vs AI</span>
           </button>
         </div>
       </div>
@@ -122,8 +156,11 @@
     <div id="roomScreen" class="overlay hidden">
       <div class="panel glass-panel">
         <div class="panel-head-row">
-          <h1>Join or Create Room</h1>
-          <span id="roomScreenBadge" class="team-badge you">LOBBY</span>
+          <div>
+            <span id="roomScreenBadge" class="team-badge you">MULTIPLAYER</span>
+            <h1 class="inline-title">Join or Create Room</h1>
+          </div>
+          <button type="button" id="backToModesFromRoomBtn" class="icon-pill-btn">← Modes</button>
         </div>
 
         <label class="field-label" for="entryRoomInput">Room Name</label>
@@ -154,25 +191,26 @@
         <div class="teams-grid">
           <div class="team-card is-you">
             <div class="team-card-head">
-              <span class="team-side">Your Team Name</span>
+              <span class="team-side">Club &amp; Tactics</span>
               <span class="team-badge you">HOME</span>
             </div>
-            <input type="text" id="customTeamName" class="team-input" value="Home" maxlength="12" placeholder="Enter team name" autocomplete="off" />
+            <label class="field-label" for="customTeamName">Club Name</label>
+            <input type="text" id="customTeamName" class="team-input" value="Home" maxlength="12" placeholder="Enter club name" autocomplete="off" />
 
-            <label class="sub-label" for="customFormationInput">Formation (Type or Pick)</label>
+            <label class="sub-label" for="customFormationInput">Formation</label>
             <input type="text" id="customFormationInput" class="team-input" value="1-2-1" maxlength="12" placeholder="e.g. 2-1-1 or 1-2-1" autocomplete="off" />
             <div id="customFormationPresets" class="pill-group"></div>
           </div>
 
           <div class="team-card">
             <div class="team-card-head">
-              <span class="team-side">Match &amp; Humans</span>
+              <span class="team-side">Player &amp; Lobby</span>
               <span class="team-badge">5V5</span>
             </div>
-            <label class="field-label" for="customPlayerName">Your Player Name</label>
+            <label class="field-label" for="customPlayerName">Your Name</label>
             <input type="text" id="customPlayerName" class="team-input" value="Player 1" maxlength="16" placeholder="Your name" autocomplete="off" />
 
-            <span class="field-label">Number of Human Users</span>
+            <span class="field-label">Human Slots</span>
             <div class="human-count-row">
               <button type="button" id="decHumansBtn" class="icon-pill-btn">−</button>
               <span id="humanCountVal" class="human-count-val">2 Humans</span>
@@ -182,11 +220,11 @@
         </div>
 
         <div class="role-section">
-          <span class="field-label">Your Position &amp; Shirt #</span>
+          <span class="field-label">Starting Position &amp; Kit #</span>
           <div id="customPositionPills" class="pill-group role-pills"></div>
         </div>
 
-        <button type="button" id="customToLineupBtn" class="primary-btn">Preview Pre-Match Lineup →</button>
+        <button type="button" id="customToLineupBtn" class="primary-btn">Preview Lineup →</button>
       </div>
     </div>
 
