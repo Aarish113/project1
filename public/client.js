@@ -12,7 +12,7 @@
 const CFG = {
   W: 1200, H: 800,
   FX0: 60, FX1: 1140, FY0: 60, FY1: 740,
-  GOAL_HALF: 108, GOAL_DEPTH: 28, POST_R: 4.5,
+  GOAL_HALF: 66, GOAL_DEPTH: 28, POST_R: 4.5,
   BOX_DEPTH: 170, BOX_HALF: 190,
   AREA_DEPTH: 60, AREA_HALF: 105,
   PEN_SPOT: 130, CENTER_R: 90,
@@ -186,7 +186,6 @@ const view = {
   isLandscapeRotated: false,
 };
 let camInit = false;
-let pitchCache = null;
 
 function updateCamera(S, prevS, a, dt) {
   const zBase = view.scale;
@@ -224,33 +223,20 @@ function updateCamera(S, prevS, a, dt) {
     const minY = Math.min(...ys), maxY = Math.max(...ys);
     fx = (minX + maxX) / 2;
     fy = (minY + maxY) / 2;
-    const framePadding = 140;
-    const frameW = Math.max(1, maxX - minX + framePadding);
-    const frameH = Math.max(1, maxY - minY + framePadding);
-    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
-
-    // Slight extra zoom when charging a kick while in possession
-    let targetZoom = fitZoom;
-    const me = myPlayer(S);
-    if (me && me.charging && S.controllerId === me.id) {
-      targetZoom *= 1.15;
+    const frameXs = [...xs];
+    const frameYs = [...ys];
+    for (const team of new Set(activePlayers.map((player) => player.team))) {
+      const goalX = S.attackDir[team] === 1 ? CFG.FX1 : CFG.FX0;
+      frameXs.push(goalX);
+      frameYs.push(CY - CFG.GOAL_HALF, CY + CFG.GOAL_HALF);
     }
-
-    // Max zoom: field border 15px from canvas edge (this is the absolute max zoom)
-    const maxZoomW = canvas.width / (zBase * (CFG.FX1 - CFG.FX0 + 30));
-    const maxZoomH = canvas.height / (zBase * (CFG.FY1 - CFG.FY0 + 30));
-    const maxZoom = Math.min(maxZoomW, maxZoomH);
-
-    // Apply the zoom, respecting maxZoom as the absolute limit
-    view.zoom = Math.min(maxZoom, targetZoom);
-
-    // Ensure we don't zoom out further than maxZoom (if frame objects are very far apart)
-    if (view.zoom > maxZoom) view.zoom = maxZoom;
+    const framePadding = 140;
+    const frameW = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameXs) - fx), Math.abs(Math.max(...frameXs) - fx)) + framePadding);
+    const frameH = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameYs) - fy), Math.abs(Math.max(...frameYs) - fy)) + framePadding);
+    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
+    view.zoom = Math.min(1.6, fitZoom);
   } else {
-    // When no active players, use maxZoom to ensure field is visible
-    const maxZoomW = canvas.width / (zBase * (CFG.FX1 - CFG.FX0 + 30));
-    const maxZoomH = canvas.height / (zBase * (CFG.FY1 - CFG.FY0 + 30));
-    view.zoom = Math.min(maxZoomW, maxZoomH);
+    view.zoom = 1.6;
   }
 
   if (!camInit) {
@@ -837,6 +823,8 @@ function roundRectPath(x, y, w, h, r) {
   ctx.arcTo(x, y, x + w, y, rr);
   ctx.closePath();
 }
+
+let pitchCache = null;
 
 function ensurePitchCache() {
   if (pitchCache) return pitchCache;
@@ -1916,9 +1904,7 @@ function applyRoomState(rs) {
       renderPreMatchLineup();
     }
   } else if (rs.mode === 'play') {
-    // Room status updates do not include a snapshot. Keep the current screen
-    // until a welcome/state message gives us match data to render.
-    if (net.currSnap || app.S) showPlayView(net.currSnap || app.S);
+    showPlayView(null);
   } else if (rs.mode === 'fulltime') {
     showFulltimeView();
   }
@@ -2071,12 +2057,7 @@ function connectRoom(roomId) {
         showPlayView(msg.snapshot);
         break;
       case 'state':
-        if (msg.snapshot) {
-          applySnapshot(msg.snapshot);
-          if (net.roomState?.mode === 'play' && app.mode !== 'play') {
-            showPlayView(msg.snapshot);
-          }
-        }
+        if (msg.snapshot) applySnapshot(msg.snapshot);
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
@@ -2712,12 +2693,7 @@ function connectRoomWithIntent(roomId, intent = 'join') {
         showPlayView(msg.snapshot);
         break;
       case 'state':
-        if (msg.snapshot) {
-          applySnapshot(msg.snapshot);
-          if (net.roomState?.mode === 'play' && app.mode !== 'play') {
-            showPlayView(msg.snapshot);
-          }
-        }
+        if (msg.snapshot) applySnapshot(msg.snapshot);
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
