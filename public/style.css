@@ -94,8 +94,7 @@ body:not(.is-mobile) .hud-shortcut {
   padding: 7px;
   border: 1px solid rgba(255,255,255,.16);
   border-radius: 14px;
-  background: rgba(14, 14, 18, .9);
-  backdrop-filter: blur(8px);
+  background: rgba(14, 14, 18, .92);
 }
 .reaction-tray button {
   position: relative;
@@ -139,9 +138,7 @@ body:not(.is-mobile) .hud-shortcut {
   height: 38px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(14, 14, 18, 0.62);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(14, 14, 18, 0.78);
   color: #e2e8f0;
   display: inline-flex;
   align-items: center;

@@ -382,12 +382,13 @@ function resize() {
     appShell.style.transform = '';
   }
 
-  view.dpr = Math.min(window.devicePixelRatio || 1, view.isMobile ? 1.5 : 1.75);
+  view.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   canvas.width = Math.floor(view.w * view.dpr);
   canvas.height = Math.floor(view.h * view.dpr);
   view.scale = Math.min(canvas.width / CFG.W, canvas.height / CFG.H);
   view.ox = (canvas.width - CFG.W * view.scale) / 2;
   view.oy = (canvas.height - CFG.H * view.scale) / 2;
+  pitchCache = null;
   document.body.classList.toggle('is-narrow', view.w <= 560);
   document.body.classList.toggle('is-short', view.h <= 480);
   updateMouseWorld();
@@ -772,10 +773,10 @@ function buildNormalizedInput(me, consumeTackle) {
   if (consumeTackle) input.tackleQueued = false;
 
   return {
-    moveX: Math.round(mx * 1000) / 1000,
-    moveY: Math.round(my * 1000) / 1000,
+    moveX: Math.round(mx * 100) / 100,
+    moveY: Math.round(my * 100) / 100,
     sprint,
-    aimAng: Math.round(aimAng * 10000) / 10000,
+    aimAng: Math.round(aimAng * 100) / 100,
     passHeld,
     shotHeld,
     tackleQueued,
@@ -795,7 +796,7 @@ function maybeSendInput(now) {
 
   const elapsed = now - net.lastInputSentAt;
   const urgent = peek.tackleQueued || actionChanged !== prevActionSig;
-  if (!urgent && (elapsed < 16 || (fullSig === net.lastSentSig && elapsed < 100))) {
+  if (!urgent && (elapsed < 33 || (fullSig === net.lastSentSig && elapsed < 120))) {
     return;
   }
 
@@ -823,77 +824,101 @@ function roundRectPath(x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawPitch() {
-  ctx.fillStyle = '#0d1520';
-  ctx.fillRect(0, 0, CFG.W, CFG.H);
-  ctx.fillStyle = '#183a24';
-  roundRectPath(CFG.FX0 - 26, CFG.FY0 - 22, FW + 52, FH + 44, 14);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
+let pitchCache = null;
+
+function ensurePitchCache() {
+  if (pitchCache) return pitchCache;
+  const c = document.createElement('canvas');
+  const scale = Math.max(1, Math.min(2, view.scale || 1));
+  c.width = Math.round(CFG.W * scale);
+  c.height = Math.round(CFG.H * scale);
+  const g = c.getContext('2d');
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+
+  g.fillStyle = '#0d1520';
+  g.fillRect(0, 0, CFG.W, CFG.H);
+  g.fillStyle = '#183a24';
+  const rr = Math.min(14, (FW + 52) / 2, (FH + 44) / 2);
+  const px = CFG.FX0 - 26, py = CFG.FY0 - 22, pw = FW + 52, ph = FH + 44;
+  g.beginPath();
+  g.moveTo(px + rr, py);
+  g.arcTo(px + pw, py, px + pw, py + ph, rr);
+  g.arcTo(px + pw, py + ph, px, py + ph, rr);
+  g.arcTo(px, py + ph, px, py, rr);
+  g.arcTo(px, py, px + pw, py, rr);
+  g.closePath();
+  g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.08)';
+  g.lineWidth = 1.5;
+  g.stroke();
 
   const stripes = 14, sw = FW / stripes;
   for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 ? '#216336' : '#256d3b';
-    ctx.fillRect(CFG.FX0 + i * sw, CFG.FY0, sw + 0.5, FH);
+    g.fillStyle = i % 2 ? '#216336' : '#256d3b';
+    g.fillRect(CFG.FX0 + i * sw, CFG.FY0, sw + 0.5, FH);
   }
 
-  const grad = ctx.createRadialGradient(CX, CY, FH * 0.2, CX, CY, FW * 0.68);
+  const grad = g.createRadialGradient(CX, CY, FH * 0.2, CX, CY, FW * 0.68);
   grad.addColorStop(0, 'rgba(255,255,255,0.04)');
   grad.addColorStop(1, 'rgba(0,0,0,0.16)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(CFG.FX0, CFG.FY0, FW, FH);
+  g.fillStyle = grad;
+  g.fillRect(CFG.FX0, CFG.FY0, FW, FH);
 
-  ctx.strokeStyle = 'rgba(248,250,252,0.82)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(CFG.FX0, CFG.FY0, FW, FH);
-  ctx.beginPath(); ctx.moveTo(CX, CFG.FY0); ctx.lineTo(CX, CFG.FY1); ctx.stroke();
-  ctx.beginPath(); ctx.arc(CX, CY, CFG.CENTER_R, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = 'rgba(248,250,252,0.9)';
-  ctx.beginPath(); ctx.arc(CX, CY, 3.2, 0, Math.PI * 2); ctx.fill();
+  g.strokeStyle = 'rgba(248,250,252,0.82)';
+  g.lineWidth = 2;
+  g.strokeRect(CFG.FX0, CFG.FY0, FW, FH);
+  g.beginPath(); g.moveTo(CX, CFG.FY0); g.lineTo(CX, CFG.FY1); g.stroke();
+  g.beginPath(); g.arc(CX, CY, CFG.CENTER_R, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = 'rgba(248,250,252,0.9)';
+  g.beginPath(); g.arc(CX, CY, 3.2, 0, Math.PI * 2); g.fill();
 
   const cr = 16;
-  ctx.beginPath(); ctx.arc(CFG.FX0, CFG.FY0, cr, 0, Math.PI / 2); ctx.stroke();
-  ctx.beginPath(); ctx.arc(CFG.FX0, CFG.FY1, cr, -Math.PI / 2, 0); ctx.stroke();
-  ctx.beginPath(); ctx.arc(CFG.FX1, CFG.FY0, cr, Math.PI / 2, Math.PI); ctx.stroke();
-  ctx.beginPath(); ctx.arc(CFG.FX1, CFG.FY1, cr, Math.PI, Math.PI * 1.5); ctx.stroke();
+  g.beginPath(); g.arc(CFG.FX0, CFG.FY0, cr, 0, Math.PI / 2); g.stroke();
+  g.beginPath(); g.arc(CFG.FX0, CFG.FY1, cr, -Math.PI / 2, 0); g.stroke();
+  g.beginPath(); g.arc(CFG.FX1, CFG.FY0, cr, Math.PI / 2, Math.PI); g.stroke();
+  g.beginPath(); g.arc(CFG.FX1, CFG.FY1, cr, Math.PI, Math.PI * 1.5); g.stroke();
 
   const dAng = Math.acos((CFG.BOX_DEPTH - CFG.PEN_SPOT) / CFG.CENTER_R);
   for (const left of [true, false]) {
     const gx = left ? CFG.FX0 : CFG.FX1, s = left ? 1 : -1;
-    ctx.strokeStyle = 'rgba(248,250,252,0.82)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(left ? gx : gx - CFG.BOX_DEPTH, CY - CFG.BOX_HALF, CFG.BOX_DEPTH, CFG.BOX_HALF * 2);
-    ctx.strokeRect(left ? gx : gx - CFG.AREA_DEPTH, CY - CFG.AREA_HALF, CFG.AREA_DEPTH, CFG.AREA_HALF * 2);
-    ctx.fillStyle = 'rgba(248,250,252,0.9)';
-    ctx.beginPath(); ctx.arc(gx + s * CFG.PEN_SPOT, CY, 3, 0, Math.PI * 2); ctx.fill();
+    g.strokeStyle = 'rgba(248,250,252,0.82)';
+    g.lineWidth = 2;
+    g.strokeRect(left ? gx : gx - CFG.BOX_DEPTH, CY - CFG.BOX_HALF, CFG.BOX_DEPTH, CFG.BOX_HALF * 2);
+    g.strokeRect(left ? gx : gx - CFG.AREA_DEPTH, CY - CFG.AREA_HALF, CFG.AREA_DEPTH, CFG.AREA_HALF * 2);
+    g.fillStyle = 'rgba(248,250,252,0.9)';
+    g.beginPath(); g.arc(gx + s * CFG.PEN_SPOT, CY, 3, 0, Math.PI * 2); g.fill();
 
-    ctx.beginPath();
-    ctx.arc(gx + s * CFG.PEN_SPOT, CY, CFG.CENTER_R, left ? -dAng : Math.PI - dAng, left ? dAng : Math.PI + dAng);
-    ctx.stroke();
+    g.beginPath();
+    g.arc(gx + s * CFG.PEN_SPOT, CY, CFG.CENTER_R, left ? -dAng : Math.PI - dAng, left ? dAng : Math.PI + dAng);
+    g.stroke();
 
     const nx = left ? gx - CFG.GOAL_DEPTH : gx;
-    ctx.fillStyle = 'rgba(10, 15, 22, 0.32)';
-    ctx.fillRect(nx, CY - CFG.GOAL_HALF, CFG.GOAL_DEPTH, CFG.GOAL_HALF * 2);
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-    ctx.lineWidth = 1;
+    g.fillStyle = 'rgba(10, 15, 22, 0.32)';
+    g.fillRect(nx, CY - CFG.GOAL_HALF, CFG.GOAL_DEPTH, CFG.GOAL_HALF * 2);
+    g.strokeStyle = 'rgba(255,255,255,0.18)';
+    g.lineWidth = 1;
     for (let y = CY - CFG.GOAL_HALF; y <= CY + CFG.GOAL_HALF; y += 10) {
-      ctx.beginPath(); ctx.moveTo(nx, y); ctx.lineTo(nx + CFG.GOAL_DEPTH, y); ctx.stroke();
+      g.beginPath(); g.moveTo(nx, y); g.lineTo(nx + CFG.GOAL_DEPTH, y); g.stroke();
     }
     for (let x = nx; x <= nx + CFG.GOAL_DEPTH; x += 9) {
-      ctx.beginPath(); ctx.moveTo(x, CY - CFG.GOAL_HALF); ctx.lineTo(x, CY + CFG.GOAL_HALF); ctx.stroke();
+      g.beginPath(); g.moveTo(x, CY - CFG.GOAL_HALF); g.lineTo(x, CY + CFG.GOAL_HALF); g.stroke();
     }
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(nx, CY - CFG.GOAL_HALF, CFG.GOAL_DEPTH, CFG.GOAL_HALF * 2);
+    g.strokeStyle = '#e2e8f0';
+    g.lineWidth = 2.5;
+    g.strokeRect(nx, CY - CFG.GOAL_HALF, CFG.GOAL_DEPTH, CFG.GOAL_HALF * 2);
   }
   for (const q of POSTS) {
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = 'rgba(15,23,42,0.75)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(q.x, q.y, CFG.POST_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    g.fillStyle = '#f8fafc';
+    g.strokeStyle = 'rgba(15,23,42,0.75)';
+    g.lineWidth = 1.5;
+    g.beginPath(); g.arc(q.x, q.y, CFG.POST_R, 0, Math.PI * 2); g.fill(); g.stroke();
   }
+  pitchCache = c;
+  return c;
+}
+
+function drawPitch() {
+  ctx.drawImage(ensurePitchCache(), 0, 0, CFG.W, CFG.H);
 }
 
 function hexToRgb(hex) {
@@ -922,6 +947,35 @@ function playerColor(S, p) {
   return kit;
 }
 
+const localCharge = { type: null, startedAt: 0 };
+
+function getLocalKickState(me) {
+  const passHeld = !!((settings.controlMode !== 'mouse' || touchInput.active ? k.Space : false) || touchInput.passDown || input.mousePassDown);
+  const shotHeld = !!(input.mouseDown || touchInput.shootDown);
+  const now = performance.now();
+
+  if (passHeld && !localCharge.type) {
+    localCharge.type = 'pass';
+    localCharge.startedAt = now;
+  } else if (shotHeld && !localCharge.type) {
+    localCharge.type = 'shot';
+    localCharge.startedAt = now;
+  } else if (!passHeld && !shotHeld) {
+    localCharge.type = null;
+  }
+
+  if (me?.charging) {
+    return me;
+  }
+  if (!localCharge.type) return null;
+  return {
+    ...me,
+    charging: localCharge.type,
+    charge: clamp((now - localCharge.startedAt) / (CFG.CHARGE_TIME * 1000), 0.08, 1),
+    curve: 0,
+  };
+}
+
 function drawTrajectory(S, p, liveAimAng) {
   const { speed, spin } = kickParams(p);
   const ang = Number.isFinite(liveAimAng) ? liveAimAng : p.aimAng;
@@ -929,14 +983,25 @@ function drawTrajectory(S, p, liveAimAng) {
     x: S.ball.x, y: S.ball.y,
     vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, spin,
   };
-  for (let i = 0; i < 70; i++) {
+  const isPass = p.charging === 'pass';
+  const dots = [];
+  ctx.beginPath();
+  ctx.moveTo(sim.x, sim.y);
+  for (let i = 0; i < 72; i++) {
     ballPhysicsStep(sim, CFG.DT);
-    if (i % 3 === 0) {
-      const alpha = (1 - i / 75) * 0.85;
-      ctx.fillStyle = p.charging === 'pass' ? `rgba(248,250,252,${alpha})` : `rgba(245,158,11,${alpha})`;
-      ctx.beginPath(); ctx.arc(sim.x, sim.y, 2.1, 0, Math.PI * 2); ctx.fill();
-    }
+    if (i % 3 === 0) ctx.lineTo(sim.x, sim.y);
+    if (i % 4 === 0) dots.push({ x: sim.x, y: sim.y, alpha: (1 - i / 76) * 0.92 });
     if (sim.vx === 0 && sim.vy === 0) break;
+  }
+  ctx.strokeStyle = isPass ? 'rgba(248,250,252,0.35)' : 'rgba(251,191,36,0.45)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([4, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (let i = 0; i < dots.length; i++) {
+    const d = dots[i];
+    ctx.fillStyle = isPass ? `rgba(248,250,252,${d.alpha})` : `rgba(251,191,36,${d.alpha})`;
+    ctx.beginPath(); ctx.arc(d.x, d.y, 2.4, 0, Math.PI * 2); ctx.fill();
   }
 }
 
@@ -1080,12 +1145,11 @@ function drawBall(S, prevS, a) {
   ctx.fillStyle = 'rgba(0,0,0,0.38)';
   ctx.beginPath(); ctx.ellipse(x + 2, y + 3.2, CFG.BALL_R, CFG.BALL_R * 0.78, 0, 0, Math.PI * 2); ctx.fill();
 
-  const grad = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, CFG.BALL_R);
-  grad.addColorStop(0, '#ffffff');
-  grad.addColorStop(0.7, '#e2e8f0');
-  grad.addColorStop(1, '#94a3b8');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = '#e2e8f0';
   ctx.beginPath(); ctx.arc(x, y, CFG.BALL_R, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(x - 1.5, y - 1.5, CFG.BALL_R * 0.55, 0, Math.PI * 2); ctx.fill();
 
   ctx.fillStyle = 'rgba(15,23,42,0.72)';
   ctx.beginPath(); ctx.arc(x + 1, y - 0.5, CFG.BALL_R * 0.34, 0, Math.PI * 2); ctx.fill();
@@ -1219,7 +1283,16 @@ function render(S, prevS, a, debug) {
 
   const time = performance.now() / 1000;
   const me = myPlayer(S);
-  if (me && S.controllerId === me.id && me.charging) drawTrajectory(S, me, computeLocalAim(me));
+  const kickState = me ? getLocalKickState(me) : null;
+  if (me && kickState) {
+    const canSeeTrajectory =
+      S.controllerId === me.id ||
+      (S.phase === 'restart' && (!S.restart?.takerId || S.restart.takerId === me.id)) ||
+      Math.hypot(me.x - S.ball.x, me.y - S.ball.y) <= CFG.PLAYER_R + CFG.BALL_R + CFG.CONTROL_EXTRA + 28;
+    if (canSeeTrajectory) {
+      drawTrajectory(S, kickState, computeLocalAim(me));
+    }
+  }
   drawPlayers(S, prevS, a, time, debug);
   drawBall(S, prevS, a);
   drawReticle(S);
