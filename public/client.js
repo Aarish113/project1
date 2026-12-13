@@ -186,6 +186,7 @@ const view = {
   isLandscapeRotated: false,
 };
 let camInit = false;
+let pitchCache = null;
 
 function updateCamera(S, prevS, a, dt) {
   const zBase = view.scale;
@@ -840,8 +841,6 @@ function roundRectPath(x, y, w, h, r) {
   ctx.arcTo(x, y, x + w, y, rr);
   ctx.closePath();
 }
-
-let pitchCache = null;
 
 function ensurePitchCache() {
   if (pitchCache) return pitchCache;
