@@ -247,7 +247,10 @@ function updateCamera(S, prevS, a, dt) {
     // Ensure we don't zoom out further than maxZoom (if frame objects are very far apart)
     if (view.zoom > maxZoom) view.zoom = maxZoom;
   } else {
-    view.zoom = 1.6;
+    // When no active players, use maxZoom to ensure field is visible
+    const maxZoomW = canvas.width / (zBase * (CFG.FX1 - CFG.FX0 + 30));
+    const maxZoomH = canvas.height / (zBase * (CFG.FY1 - CFG.FY0 + 30));
+    view.zoom = Math.min(maxZoomW, maxZoomH);
   }
 
   if (!camInit) {
@@ -1913,7 +1916,9 @@ function applyRoomState(rs) {
       renderPreMatchLineup();
     }
   } else if (rs.mode === 'play') {
-    showPlayView(null);
+    // Room status updates do not include a snapshot. Keep the current screen
+    // until a welcome/state message gives us match data to render.
+    if (net.currSnap || app.S) showPlayView(net.currSnap || app.S);
   } else if (rs.mode === 'fulltime') {
     showFulltimeView();
   }
@@ -2066,7 +2071,12 @@ function connectRoom(roomId) {
         showPlayView(msg.snapshot);
         break;
       case 'state':
-        if (msg.snapshot) applySnapshot(msg.snapshot);
+        if (msg.snapshot) {
+          applySnapshot(msg.snapshot);
+          if (net.roomState?.mode === 'play' && app.mode !== 'play') {
+            showPlayView(msg.snapshot);
+          }
+        }
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
@@ -2702,7 +2712,12 @@ function connectRoomWithIntent(roomId, intent = 'join') {
         showPlayView(msg.snapshot);
         break;
       case 'state':
-        if (msg.snapshot) applySnapshot(msg.snapshot);
+        if (msg.snapshot) {
+          applySnapshot(msg.snapshot);
+          if (net.roomState?.mode === 'play' && app.mode !== 'play') {
+            showPlayView(msg.snapshot);
+          }
+        }
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
