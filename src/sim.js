@@ -9,7 +9,7 @@
 export const CFG = {
   W: 1200, H: 800,
   FX0: 60, FX1: 1140, FY0: 60, FY1: 740,
-  GOAL_HALF: 108, GOAL_DEPTH: 28, POST_R: 4.5,
+  GOAL_HALF: 66, GOAL_DEPTH: 28, POST_R: 4.5,
   BOX_DEPTH: 170, BOX_HALF: 190,
   AREA_DEPTH: 60, AREA_HALF: 105,
   PEN_SPOT: 130, CENTER_R: 90,
@@ -691,7 +691,7 @@ function updateControl(S) {
   const isKeeper = best.role === 'GK' && inOwnBox(S, best.team, b);
 
   if (isKeeper && rel > 300) {
-    const chance = 0.6 + (best.lungeKind === 'dive' ? 0.1 : 0);
+    const chance = clamp(1.45 - rel / 1000, 0.25, 0.95) + (best.lungeKind === 'dive' ? 0.1 : 0);
     if (Math.random() < chance) {
       if (rel > 850) {   // parry
         b.vx = -b.vx * 0.35 + rand(-60, 60);
@@ -983,13 +983,7 @@ function botWithBall(S, p) {
   if (pass && pass.mate.clientId !== null) { executePass(S, p, pass.target); return; }
 
   const dGoal = dist(b, g);
-  const goalProgress = progress(S, p.team, b.x);
-  // Shoot if close to goal, or if in shooting range with open angle, or if near goal and no good pass
-  const passQuality = pass ? pass.score : -999;
-  const nearGoal = goalProgress > 0.7 && dGoal < 350;  // in attacking third, close to goal
-  const difficultPass = passQuality < 0.15;  // pass not promising
-
-  if (dGoal < 120 || (dGoal < CFG.SHOOT_RANGE && shotOpen(S, p)) || (nearGoal && difficultPass)) { botShoot(S, p); return; }
+  if (dGoal < 120 || (dGoal < CFG.SHOOT_RANGE && shotOpen(S, p))) { botShoot(S, p); return; }
 
   const pressure = nd < 55;
   if (pass && (pass.score > 0.18 || pressure || p.holdTime > 2.5)) { executePass(S, p, pass.target); return; }
