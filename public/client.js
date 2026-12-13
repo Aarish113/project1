@@ -12,7 +12,7 @@
 const CFG = {
   W: 1200, H: 800,
   FX0: 60, FX1: 1140, FY0: 60, FY1: 740,
-  GOAL_HALF: 108, GOAL_DEPTH: 54, POST_R: 4.5,
+  GOAL_HALF: 108, GOAL_DEPTH: 28, POST_R: 4.5,
   BOX_DEPTH: 170, BOX_HALF: 190,
   AREA_DEPTH: 60, AREA_HALF: 105,
   PEN_SPOT: 130, CENTER_R: 90,
@@ -224,16 +224,9 @@ function updateCamera(S, prevS, a, dt) {
     const minY = Math.min(...ys), maxY = Math.max(...ys);
     fx = (minX + maxX) / 2;
     fy = (minY + maxY) / 2;
-    const frameXs = [...xs];
-    const frameYs = [...ys];
-    for (const team of new Set(activePlayers.map((player) => player.team))) {
-      const goalX = S.attackDir[team] === 1 ? CFG.FX1 : CFG.FX0;
-      frameXs.push(goalX);
-      frameYs.push(CY - CFG.GOAL_HALF, CY + CFG.GOAL_HALF);
-    }
     const framePadding = 140;
-    const frameW = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameXs) - fx), Math.abs(Math.max(...frameXs) - fx)) + framePadding);
-    const frameH = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameYs) - fy), Math.abs(Math.max(...frameYs) - fy)) + framePadding);
+    const frameW = Math.max(1, maxX - minX + framePadding);
+    const frameH = Math.max(1, maxY - minY + framePadding);
     const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
 
     // Slight extra zoom when charging a kick while in possession
