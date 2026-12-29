@@ -147,7 +147,81 @@
               <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             </div>
             <span class="mode-card-title">SINGLE PLAYER</span>
-            <span class="mode-card-sub">Solo Match vs AI</span>
+            <span class="mode-card-sub">Solo Match &amp; Practice</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 0B: Single Player Sub-Menu (Match / Practice) -->
+    <div id="singleplayerScreen" class="overlay hidden">
+      <div class="panel glass-panel mode-panel">
+        <div class="panel-head-row">
+          <div>
+            <span class="team-badge you">SINGLE PLAYER</span>
+            <h1 class="inline-title">Choose Mode</h1>
+          </div>
+          <button type="button" id="backToModesFromSpBtn" class="icon-pill-btn">← Modes</button>
+        </div>
+        <div class="mode-grid">
+          <button type="button" id="spMatchBtn" class="mode-card is-primary">
+            <div class="mode-card-icons">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="12 7 16.5 10.2 14.8 15.5 9.2 15.5 7.5 10.2"/><path d="M12 2v5"/><path d="M16.5 10.2l4.8-1.5"/><path d="M14.8 15.5l2.9 4.2"/><path d="M9.2 15.5l-2.9 4.2"/><path d="M7.5 10.2L2.7 8.7"/></svg>
+            </div>
+            <span class="mode-card-title">MATCH</span>
+            <span class="mode-card-sub">Solo 5v5 Match vs AI</span>
+          </button>
+          <button type="button" id="spPracticeBtn" class="mode-card">
+            <div class="mode-card-icons">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+            </div>
+            <span class="mode-card-title">PRACTICE</span>
+            <span class="mode-card-sub">Skills &amp; Training Drills</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 0C: Practice Modes (4 Game Modes) -->
+    <div id="practiceScreen" class="overlay hidden">
+      <div class="panel glass-panel mode-panel">
+        <div class="panel-head-row">
+          <div>
+            <span class="team-badge you">PRACTICE</span>
+            <h1 class="inline-title">Training Modes</h1>
+          </div>
+          <button type="button" id="backToSpFromPracticeBtn" class="icon-pill-btn">← Single Player</button>
+        </div>
+        <div class="mode-grid">
+          <div id="practicePenaltyBtn" class="pen-mode-card" role="button" tabindex="0" aria-label="Penalty Shootout — Endless Striker vs Keeper Training">
+            <img class="pen-mode-preview" src="penalty-preview.jpg" alt="" />
+            <canvas class="pen-mode-fallback" width="480" height="270" aria-hidden="true"></canvas>
+            <div class="pen-mode-scrim"></div>
+            <div class="pen-mode-content">
+              <span class="pen-mode-title">PENALTY SHOOTOUT</span>
+              <span class="pen-mode-sub">Endless Striker vs Keeper Training</span>
+            </div>
+          </div>
+          <button type="button" class="mode-card" disabled style="opacity:0.55;cursor:not-allowed;">
+            <div class="mode-card-icons">
+              <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>
+            </div>
+            <span class="mode-card-title">STAY TUNED</span>
+            <span class="mode-card-sub">Surprise Mode · Yet to Arrive</span>
+          </button>
+          <button type="button" class="mode-card" disabled style="opacity:0.55;cursor:not-allowed;">
+            <div class="mode-card-icons">
+              <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            </div>
+            <span class="mode-card-title">STAY TUNED</span>
+            <span class="mode-card-sub">Surprise Mode · Yet to Arrive</span>
+          </button>
+          <button type="button" class="mode-card" disabled style="opacity:0.55;cursor:not-allowed;">
+            <div class="mode-card-icons">
+              <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+            </div>
+            <span class="mode-card-title">STAY TUNED</span>
+            <span class="mode-card-sub">Surprise Mode · Yet to Arrive</span>
           </button>
         </div>
       </div>
