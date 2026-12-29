@@ -105,6 +105,10 @@ const app = {
   debug: false,
   settingsOpen: false,
   settingsReturnTo: 'menu',
+  penaltyActive: false,
+  penaltyResolvedId: null,
+  penaltyPending: null,
+  penaltyReturn: null,
 };
 
 const net = {
@@ -1143,6 +1147,7 @@ function buildNormalizedInput(me, consumeTackle) {
 function maybeSendInput(now) {
   if (!net.connected || !net.ws || net.ws.readyState !== WebSocket.OPEN) return;
   if (app.mode !== 'play') return;
+  if (app.penaltyActive || app.penaltyPending) return;
   const me = myPlayer(app.S);
   if (!me) return;
 
@@ -1358,8 +1363,249 @@ function handleSimEvents(events) {
     } else if (ev.type === 'save') {
       cam3d.shake = Math.max(cam3d.shake, ev.parry ? 0.35 : 0.18);
       if (S) spawnDustBurst(S.ball.x, S.ball.y, ballVis.z, 8, 1.0, 'dust');
+    } else if (ev.type === 'penalty_awarded' || ev.type === 'penalty_result') {
+      if (S) syncPenaltyOverlay(S);
     }
   }
+}
+
+/* ===================== PENALTY OVERLAY HANDOFF ===================== */
+const PENALTY_TRANSITION_MS = { hold: 1100, fade: 520, settle: 140, returnHold: 380 };
+
+function penaltyFadeEl() {
+  return document.getElementById('penaltyFade');
+}
+
+function hidePenaltyFade() {
+  const fade = penaltyFadeEl();
+  if (!fade) return;
+  fade.classList.remove('pen-fade-on');
+  fade.setAttribute('aria-hidden', 'true');
+}
+
+function resetPenaltyOverlay() {
+  app.penaltyActive = false;
+  app.penaltyResolvedId = null;
+  app.penaltyPending = null;
+  app.penaltyReturn = null;
+  hidePenaltyFade();
+  if (typeof window.closePenalty === 'function') window.closePenalty();
+}
+
+function clientNameForPlayer(p) {
+  const clients = net.roomState?.clients || [];
+  const c = p && p.clientId ? clients.find((cl) => cl.clientId === p.clientId) : null;
+  return c ? c.playerName : '';
+}
+
+// Maps a kickball roster player (kit color, GK palette, shirt number, role, name)
+// into the penalty module's character theme.
+function buildPenaltyTeam(S, teamIdx, player, fallbackNumber, fallbackRole) {
+  const fallbackColor = (S.teamColors && S.teamColors[teamIdx]) || '#3b82f6';
+  const color = player ? playerColor(S, player) : fallbackColor;
+  const number = player?.number ?? fallbackNumber;
+  const role = player?.role || fallbackRole;
+  const teamName = (S.teamNames && S.teamNames[teamIdx]) || '';
+  const playerName = clientNameForPlayer(player) || teamName;
+  return {
+    team: teamIdx,
+    name: teamName,
+    color,
+    player: { number, role, name: playerName, base: color },
+  };
+}
+
+// Re-skins one shootout figure while keeping its number, role and label.
+function forceKitColor(team, color) {
+  if (!team) return;
+  team.color = color;
+  if (team.player && typeof team.player === 'object') team.player.base = color;
+}
+
+// Called on every snapshot: starts the penalty presentation (pitch message,
+// dip to black, shootout overlay) once per awarded penalty.
+function syncPenaltyOverlay(S) {
+  const pen = S && S.penalty && S.penalty.status === 'pending' ? S.penalty : null;
+  if (!pen) {
+    app.penaltyResolvedId = null;
+    app.penaltyPending = null;
+    if (!app.penaltyReturn) hidePenaltyFade();
+    if (app.penaltyActive) {
+      app.penaltyActive = false;
+      if (typeof window.closePenalty === 'function') window.closePenalty();
+      refreshControlVisibility();
+    }
+    return;
+  }
+  if (app.penaltyPending) return;
+  if (app.penaltyActive) return;
+  if (app.penaltyResolvedId && app.penaltyResolvedId === pen.id) return;
+  if (app.mode !== 'play') return;
+  if (typeof window.openPenalty !== 'function') return;
+
+  // Freeze local controls right away. The server clock is already frozen.
+  input.keys = {};
+  input.mouseDown = false;
+  input.mousePassDown = false;
+  input.tackleQueued = false;
+  resetTouchControls();
+  refreshControlVisibility();
+
+  app.penaltyReturn = null;
+  app.penaltyPending = { id: pen.id, stage: 'hold', t: performance.now() };
+}
+
+// Per-frame stage machine: hold on the pitch message -> dip to black ->
+// open the shootout overlay -> reveal the overlay from black.
+function updatePenaltyTransition(now) {
+  // Coming back from the shootout: the dip is black, reveal the match and resume.
+  const ret = app.penaltyReturn;
+  if (ret) {
+    if (now - ret.t >= PENALTY_TRANSITION_MS.returnHold) {
+      app.penaltyReturn = null;
+      hidePenaltyFade();
+      refreshControlVisibility();
+    }
+  }
+  const pending = app.penaltyPending;
+  if (!pending) return;
+  const S = net.currSnap || app.S;
+  const pen = S && S.penalty && S.penalty.status === 'pending' ? S.penalty : null;
+  if (!pen || pen.id !== pending.id) {
+    app.penaltyPending = null;
+    hidePenaltyFade();
+    return;
+  }
+  const elapsed = now - pending.t;
+
+  if (pending.stage === 'hold') {
+    if (elapsed < PENALTY_TRANSITION_MS.hold) return;
+    pending.stage = 'fade';
+    pending.t = now;
+    const fade = penaltyFadeEl();
+    if (fade) {
+      const title = document.getElementById('penaltyFadeTitle');
+      const teamName = (S.teamNames && S.teamNames[pen.team]) || '';
+      if (title) title.textContent = teamName ? `PENALTY — ${teamName}` : 'PENALTY';
+      fade.setAttribute('aria-hidden', 'false');
+      fade.classList.add('pen-fade-on');
+    }
+    return;
+  }
+
+  if (pending.stage === 'fade') {
+    if (elapsed < PENALTY_TRANSITION_MS.fade) return;
+    pending.stage = 'open';
+    pending.t = now;
+    beginPenaltyOverlay(S, pen);
+    return;
+  }
+
+  if (pending.stage === 'open') {
+    if (elapsed < PENALTY_TRANSITION_MS.settle) return;
+    hidePenaltyFade();
+    app.penaltyPending = null;
+  }
+}
+
+function beginPenaltyOverlay(S, pen) {
+  const team = pen.team;
+  const defTeam = pen.defendingTeam !== undefined ? pen.defendingTeam : 1 - team;
+  const shooter = S.players.find((p) => p.id === pen.shooterId)
+    || S.players.find((p) => p.id === pen.takerId)
+    || S.players.find((p) => p.id === pen.victimId)
+    || S.players.find((p) => p.team === team && p.role !== 'GK')
+    || null;
+  const keeper = S.players.find((p) => p.id === pen.keeperId)
+    || S.players.find((p) => p.team === defTeam && p.role === 'GK')
+    || null;
+  const fouler = S.players.find((p) => p.id === pen.foulerId) || null;
+  const victim = S.players.find((p) => p.id === pen.victimId) || null;
+
+  const isBot = (p) => !p || p.clientId === null || p.clientId === undefined;
+  // If the striker and the keeper are both bots, the AI plays the penalty.
+  const autoPlay = isBot(shooter) && isBot(keeper);
+
+  // One client sends the authoritative result: the striker's human client if
+  // present, else the keeper's human client, else the first active human in
+  // the room (this also covers bot-vs-bot penalties), else the local client.
+  const activeClients = (net.roomState?.clients || []).filter((c) => !c.afk && c.team !== null);
+  let driver;
+  if (shooter && !isBot(shooter)) driver = shooter.clientId === net.clientId;
+  else if (keeper && !isBot(keeper)) driver = keeper.clientId === net.clientId;
+  else {
+    const host = activeClients[0];
+    driver = !host || host.clientId === net.clientId;
+  }
+  const penaltyId = pen.id;
+
+  app.penaltyActive = true;
+  input.keys = {};
+  input.mouseDown = false;
+  input.mousePassDown = false;
+  input.tackleQueued = false;
+  resetTouchControls();
+  refreshControlVisibility();
+
+  const shooterTeam = buildPenaltyTeam(S, team, shooter, 9, 'ST');
+  const keeperTeam = buildPenaltyTeam(S, defTeam, keeper, 1, 'GK');
+  // Away-team penalty: blue striker vs yellow keeper (original shootout look).
+  // The HUD and score keep the real home/away names and colours.
+  if (team === 1) {
+    forceKitColor(shooterTeam, '#3b82f6');
+    forceKitColor(keeperTeam, '#facc15');
+  }
+  const hudTeams = {
+    home: {
+      name: (S.teamNames && S.teamNames[0]) || 'Home',
+      color: (S.teamColors && S.teamColors[0]) || '#e63946',
+    },
+    away: {
+      name: (S.teamNames && S.teamNames[1]) || 'Away',
+      color: (S.teamColors && S.teamColors[1]) || '#3b82f6',
+    },
+  };
+
+  window.openPenalty({
+    foulContext: {
+      id: penaltyId,
+      team,
+      defendingTeam: defTeam,
+      foulerId: pen.foulerId,
+      victimId: pen.victimId,
+      foulerNumber: fouler ? fouler.number : null,
+      foulerRole: fouler ? fouler.role : null,
+      victimNumber: victim ? victim.number : null,
+      victimRole: victim ? victim.role : null,
+      reason: autoPlay ? 'AI PENALTY' : 'PENALTY',
+    },
+    shooterTeam,
+    keeperTeam,
+    hudTeams,
+    score: Array.isArray(S.score) ? S.score : [0, 0],
+    autoPlay,
+    seed: penaltyId,
+    // Dip to black over the shootout, then close it and resume the match.
+    onDip: (outcome) => {
+      const fade = penaltyFadeEl();
+      if (!fade) return;
+      const title = document.getElementById('penaltyFadeTitle');
+      if (title) title.textContent = outcome === 'goal' ? 'GOAL' : outcome === 'saved' ? 'SAVED' : 'MISSED';
+      fade.setAttribute('aria-hidden', 'false');
+      fade.classList.add('pen-fade-on');
+    },
+    onFinish: (outcome) => {
+      app.penaltyActive = false;
+      app.penaltyResolvedId = penaltyId;
+      app.penaltyReturn = { id: penaltyId, t: performance.now() };
+      input.keys = {};
+      input.mouseDown = false;
+      input.mousePassDown = false;
+      input.tackleQueued = false;
+      refreshControlVisibility();
+      if (driver) sendNet({ type: 'penalty_result', outcome });
+    },
+  });
 }
 
 function getAnimState(p) {
@@ -2858,8 +3104,9 @@ function setSegValue(id, value) {
 }
 
 function refreshControlVisibility() {
-  const showHud = app.mode === 'play' && !app.paused && !app.settingsOpen;
-  const showTouch = app.settingsOpen || (app.mode === 'play' && !app.paused && touchInput.active && menu.humanTeam !== 'spectate');
+  const penBusy = !!(app.penaltyActive || app.penaltyPending);
+  const showHud = app.mode === 'play' && !app.paused && !app.settingsOpen && !penBusy;
+  const showTouch = app.settingsOpen || (app.mode === 'play' && !app.paused && !penBusy && touchInput.active && menu.humanTeam !== 'spectate');
   if (!showHud) $('reactionTray').dataset.open = 'false';
   $('hudActions').classList.toggle('hidden', !showHud);
   $('touchControls').classList.toggle('hidden', !showTouch);
@@ -3252,6 +3499,7 @@ function showFulltimeView() {
   app.mode = 'fulltime';
   app.paused = false;
   app.settingsOpen = false;
+  resetPenaltyOverlay();
   resetTouchControls();
   refreshControlVisibility();
   const S = app.S;
@@ -3296,6 +3544,7 @@ $('againBtn').addEventListener('click', toMenu);
 
 window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+  if (app.penaltyActive || app.penaltyPending) return;
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   if (app.settingsOpen && e.code === 'Escape') { closeSettings(); return; }
   const isDesktop = !view.isMobile;
@@ -3350,7 +3599,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' && !e.repeat && (settings.controlMode !== 'mouse' || touchInput.active)) input.tackleQueued = true;
   input.keys[e.code] = true;
 });
-window.addEventListener('keyup', (e) => { input.keys[e.code] = false; });
+window.addEventListener('keyup', (e) => {
+  if (app.penaltyActive || app.penaltyPending) return;
+  input.keys[e.code] = false;
+});
 
 /* ===================== 6. WEBSOCKET CONNECTION & RENDER LOOP ===================== */
 function updateConnectionBadge() {
@@ -3577,21 +3829,25 @@ function connectRoom(roomId) {
         if (msg.roomState) applyRoomState(msg.roomState);
         if (msg.roomState?.mode === 'play' && msg.snapshot) {
           showPlayView(msg.snapshot);
+          syncPenaltyOverlay(app.S);
         }
         break;
       case 'room_state':
         applyRoomState(msg.roomState);
         break;
       case 'match_started':
+        resetPenaltyOverlay();
         net.prevSnap = null;
         net.currSnap = null;
         if (msg.snapshot) applySnapshot(msg.snapshot);
         if (msg.roomState) applyRoomState(msg.roomState);
         showPlayView(msg.snapshot);
+        syncPenaltyOverlay(app.S);
         break;
       case 'state':
         if (msg.snapshot) applySnapshot(msg.snapshot);
         if (msg.events) handleSimEvents(msg.events);
+        syncPenaltyOverlay(app.S);
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
@@ -3646,6 +3902,7 @@ function frame(now) {
 
   updateMouseWorld();
   maybeSendInput(now);
+  updatePenaltyTransition(now);
 
   const S = net.currSnap || app.S;
   const a = (S && net.prevSnap && app.mode === 'play' && !app.paused)
@@ -4207,6 +4464,7 @@ function connectRoomWithIntent(roomId, intent = 'join') {
         if (msg.roomState) applyRoomState(msg.roomState);
         if (msg.roomState?.mode === 'play' && msg.snapshot) {
           showPlayView(msg.snapshot);
+          syncPenaltyOverlay(app.S);
         }
         break;
       case 'room_state':
@@ -4221,15 +4479,18 @@ function connectRoomWithIntent(roomId, intent = 'join') {
         }
         break;
       case 'match_started':
+        resetPenaltyOverlay();
         net.prevSnap = null;
         net.currSnap = null;
         if (msg.snapshot) applySnapshot(msg.snapshot);
         if (msg.roomState) applyRoomState(msg.roomState);
         showPlayView(msg.snapshot);
+        syncPenaltyOverlay(app.S);
         break;
       case 'state':
         if (msg.snapshot) applySnapshot(msg.snapshot);
         if (msg.events) handleSimEvents(msg.events);
+        syncPenaltyOverlay(app.S);
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
