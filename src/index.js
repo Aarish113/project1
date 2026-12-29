@@ -11,6 +11,7 @@ import {
   unassignClient,
   setPlayerInput,
   takeRestartShot,
+  resolvePenalty,
   consumeEvents,
   serializeState,
 } from './sim.js';
@@ -365,6 +366,21 @@ export class MatchRoom extends DurableObject {
         break;
       }
 
+      case 'penalty_result': {
+        client.lastActivityAt = Date.now();
+        if (!this.S || this.mode !== 'play') break;
+        if (!resolvePenalty(this.S, msg.outcome)) break;
+        this.accumulator = 0;
+        this.lastTickMs = Date.now();
+        this.broadcast({
+          type: 'state',
+          tick: this.S.tickCount,
+          snapshot: serializeState(this.S),
+          events: consumeEvents(this.S),
+        });
+        break;
+      }
+
       case 'ping': {
         this.sendTo(ws, { type: 'pong', t: msg.t, serverTime: Date.now() });
         break;
@@ -513,6 +529,12 @@ export class MatchRoom extends DurableObject {
     }
 
     const now = Date.now();
+    // A pending penalty freezes the match until the overlay reports its result.
+    if (this.S.penalty && this.S.penalty.status === 'pending') {
+      this.lastTickMs = now;
+      this.accumulator = 0;
+      return;
+    }
     this.checkIdleClients(now);
     const elapsed = Math.min(0.1, Math.max(0, (now - this.lastTickMs) / 1000));
     this.lastTickMs = now;
