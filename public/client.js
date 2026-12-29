@@ -140,6 +140,8 @@ const DEFAULT_SETTINGS = {
   extraBtns: true,
   autoLandscape: true,
   controlMode: 'keyboard',
+  cameraMode: 'broadcast',
+  autoDip: true,
 };
 
 function loadSettings() {
@@ -149,6 +151,8 @@ function loadSettings() {
     const parsed = JSON.parse(raw);
     const loaded = { ...DEFAULT_SETTINGS, ...parsed };
     if (!['keyboard', 'hybrid', 'mouse'].includes(loaded.controlMode)) loaded.controlMode = 'keyboard';
+    if (!['broadcast', 'chase'].includes(loaded.cameraMode)) loaded.cameraMode = 'broadcast';
+    loaded.autoDip = parsed.autoDip !== undefined ? !!parsed.autoDip : DEFAULT_SETTINGS.autoDip;
     return loaded;
   } catch (_) {
     return { ...DEFAULT_SETTINGS };
@@ -180,94 +184,424 @@ function isTextInputFocused() {
 }
 
 const view = {
-  scale: 1, ox: 0, oy: 0, dpr: 1, camX: 0, camY: 0, zoom: 1,
+  scale: 1, ox: 0, oy: 0, dpr: 1, camX: CX, camY: CY, zoom: 1,
   w: window.innerWidth, h: window.innerHeight,
   isMobile: detectMobileDevice(),
   isLandscapeRotated: false,
 };
 let camInit = false;
 
+const GOAL_H = 44; // 3D goal crossbar height in world units (matches 7.32m x 2.44m ratio)
+const PLAYER_H = 34; // Standing player height in world units
+
+const cam3d = {
+  mode: settings.cameraMode || 'broadcast', // 'broadcast' | 'chase'
+  autoDip: settings.autoDip !== undefined ? !!settings.autoDip : true,
+  pos: { x: CX, y: CY + 1260, z: 760 },
+  target: { x: CX, y: CY, z: 10 },
+  fov: 32,
+  f: 900,
+  effPos: { x: CX, y: CY + 1260, z: 760 },
+  F: { x: 0, y: -0.85, z: -0.52 },
+  R: { x: 1, y: 0, z: 0 },
+  U: { x: 0, y: -0.52, z: 0.85 },
+  horizon: 0,
+  w: 1200,
+  h: 800,
+  dip: 0,
+  shake: 0,
+  chaseAttackDir: 1,
+  hudCamRect: null,
+  hudDipRect: null,
+};
+
+function setCameraBasis(shakeOffset = null) {
+  const W = canvas.width || Math.max(1, Math.floor(view.w * (view.dpr || 1)));
+  const H = canvas.height || Math.max(1, Math.floor(view.h * (view.dpr || 1)));
+  cam3d.w = W;
+  cam3d.h = H;
+
+  const ex = cam3d.pos.x + (shakeOffset ? shakeOffset.x : 0);
+  const ey = cam3d.pos.y + (shakeOffset ? shakeOffset.y : 0);
+  const ez = Math.max(20, cam3d.pos.z + (shakeOffset ? shakeOffset.z : 0));
+  cam3d.effPos.x = ex;
+  cam3d.effPos.y = ey;
+  cam3d.effPos.z = ez;
+
+  const dx = cam3d.target.x - ex;
+  const dy = cam3d.target.y - ey;
+  const dz = cam3d.target.z - ez;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const fx = dx / len, fy = dy / len, fz = dz / len;
+  cam3d.F = { x: fx, y: fy, z: fz };
+
+  const horiz = Math.hypot(fx, fy);
+  let rx, ry;
+  if (horiz < 1e-4) {
+    rx = 1; ry = 0;
+  } else {
+    rx = -fy / horiz;
+    ry = fx / horiz;
+  }
+  cam3d.R = { x: rx, y: ry, z: 0 };
+  cam3d.U = {
+    x: -fz * ry,
+    y: fz * rx,
+    z: fx * ry - fy * rx,
+  };
+
+  cam3d.f = (H * 0.5) / Math.tan((cam3d.fov * Math.PI) / 360);
+  cam3d.horizon = horiz > 1e-4
+    ? H * 0.5 + cam3d.f * (fz / horiz)
+    : -H;
+}
+
+function projectWithBasis(x, y, z, pos, F, R, U, f, W, H) {
+  const dx = x - pos.x;
+  const dy = y - pos.y;
+  const dz = z - pos.z;
+  const zc = dx * F.x + dy * F.y + dz * F.z;
+  if (zc < 12) return null;
+  const xc = dx * R.x + dy * R.y;
+  const yc = dx * U.x + dy * U.y + dz * U.z;
+  const s = f / zc;
+  return {
+    x: W * 0.5 + s * xc,
+    y: H * 0.5 - s * yc,
+    s,
+    zc,
+  };
+}
+
+function project(x, y, z = 0) {
+  return projectWithBasis(
+    x, y, z,
+    cam3d.effPos, cam3d.F, cam3d.R, cam3d.U,
+    cam3d.f, cam3d.w, cam3d.h
+  );
+}
+
+function computeBasisForRig(px, py, pz, tx, ty, tz, fov, W, H) {
+  const dx = tx - px, dy = ty - py, dz = tz - pz;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const F = { x: dx / len, y: dy / len, z: dz / len };
+  const horiz = Math.hypot(F.x, F.y);
+  const R = horiz < 1e-4 ? { x: 1, y: 0, z: 0 } : { x: -F.y / horiz, y: F.x / horiz, z: 0 };
+  const U = { x: -F.z * R.y, y: F.z * R.x, z: F.x * R.y - F.y * R.x };
+  const f = (H * 0.5) / Math.tan((fov * Math.PI) / 360);
+  return { pos: { x: px, y: py, z: pz }, F, R, U, f };
+}
+
+function toggleCameraMode() {
+  cam3d.mode = cam3d.mode === 'broadcast' ? 'chase' : 'broadcast';
+  settings.cameraMode = cam3d.mode;
+  saveSettings();
+}
+
+function toggleAutoDip() {
+  cam3d.autoDip = !cam3d.autoDip;
+  settings.autoDip = cam3d.autoDip;
+  saveSettings();
+}
+
 function updateCamera(S, prevS, a, dt) {
-  const zBase = view.scale;
+  const W = canvas.width || 1200;
+  const H = canvas.height || 800;
+  const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+
   if (!S || app.mode !== 'play') {
+    const tNow = performance.now() * 0.00022;
+    const rigPx = CX + Math.sin(tNow) * 90;
+    const rigPy = CY + 1240;
+    const rigPz = 720;
+    const rigTx = CX;
+    const rigTy = CY;
+    const rigTz = 10;
+    const rigFov = 32;
+    if (!camInit) {
+      cam3d.pos = { x: rigPx, y: rigPy, z: rigPz };
+      cam3d.target = { x: rigTx, y: rigTy, z: rigTz };
+      cam3d.fov = rigFov;
+    } else {
+      const k = 1 - Math.exp(-4 * safeDt);
+      cam3d.pos.x = lerp(cam3d.pos.x, rigPx, k);
+      cam3d.pos.y = lerp(cam3d.pos.y, rigPy, k);
+      cam3d.pos.z = lerp(cam3d.pos.z, rigPz, k);
+      cam3d.target.x = lerp(cam3d.target.x, rigTx, k);
+      cam3d.target.y = lerp(cam3d.target.y, rigTy, k);
+      cam3d.target.z = lerp(cam3d.target.z, rigTz, k);
+      cam3d.fov = lerp(cam3d.fov, rigFov, k);
+    }
     view.zoom = 1;
-    view.camX = 0;
-    view.camY = 0;
-    camInit = false;
+    view.camX = CX;
+    view.camY = CY;
+    setCameraBasis();
     return;
   }
 
-  const activePlayers = [];
-  S.players.forEach((player, index) => {
-    if (player.clientId === null) return;
-    const previous = prevS?.players?.[index];
-    const canInterp = previous && previous.id === player.id && Math.hypot(player.x - previous.x, player.y - previous.y) < 120;
-    activePlayers.push({
-      x: canInterp ? lerp(previous.x, player.x, a) : player.x,
-      y: canInterp ? lerp(previous.y, player.y, a) : player.y,
-      team: player.team,
+  const playersInterp = [];
+  for (let i = 0; i < S.players.length; i++) {
+    const p = S.players[i];
+    const prevP = prevS?.players?.[i];
+    const canInterp = prevP && prevP.id === p.id && Math.hypot(p.x - prevP.x, p.y - prevP.y) < 120;
+    playersInterp.push({
+      ...p,
+      x: canInterp ? lerp(prevP.x, p.x, a) : p.x,
+      y: canInterp ? lerp(prevP.y, p.y, a) : p.y,
     });
-  });
+  }
 
   const b = S.ball;
   const prevB = prevS?.ball;
-  const bx = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.x, b.x, a) : b.x;
-  const by = (prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160) ? lerp(prevB.y, b.y, a) : b.y;
+  const canInterpB = prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160;
+  const bx = canInterpB ? lerp(prevB.x, b.x, a) : b.x;
+  const by = canInterpB ? lerp(prevB.y, b.y, a) : b.y;
+  const bvx = canInterpB ? lerp(prevB.vx, b.vx, a) : b.vx;
+  const bvy = canInterpB ? lerp(prevB.vy, b.vy, a) : b.vy;
+  const ballSpeed = Math.hypot(bvx, bvy);
 
-  let fx = bx;
-  let fy = by;
-  if (activePlayers.length) {
-    const xs = activePlayers.map((player) => player.x);
-    const ys = activePlayers.map((player) => player.y);
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const minY = Math.min(...ys), maxY = Math.max(...ys);
-    fx = (minX + maxX) / 2;
-    fy = (minY + maxY) / 2;
-    const frameXs = [...xs];
-    const frameYs = [...ys];
-    for (const team of new Set(activePlayers.map((player) => player.team))) {
-      const goalX = S.attackDir[team] === 1 ? CFG.FX1 : CFG.FX0;
-      frameXs.push(goalX);
-      frameYs.push(CY - CFG.GOAL_HALF, CY + CFG.GOAL_HALF);
+  const me = playersInterp.find((p) => p.clientId !== null && p.clientId === net.clientId) || null;
+  const controller = S.controllerId ? playersInterp.find((p) => p.id === S.controllerId) || null : null;
+
+  // Update chase/attack direction hysteresis
+  if (S.phase === 'restart' && S.restart) {
+    cam3d.chaseAttackDir = S.attackDir[S.restart.team];
+  } else if (controller) {
+    cam3d.chaseAttackDir = S.attackDir[controller.team];
+  } else if (me && me.role !== 'GK') {
+    cam3d.chaseAttackDir = S.attackDir[me.team];
+  } else if (Math.abs(bvx) > 55) {
+    cam3d.chaseAttackDir = bvx > 0 ? 1 : -1;
+  }
+
+  // Detect shot / breakaway drama for optional auto-dip
+  const chargingShot = playersInterp.some((p) => p.charging === 'shot');
+  const fastShot = ballSpeed > 420 && Math.abs(bx - CX) > 150 && (bx - CX) * bvx > 0;
+  const isPenalty = S.phase === 'restart' && S.restart?.type === 'penalty';
+  let isBreakaway = false;
+  if (controller) {
+    const dir = S.attackDir[controller.team];
+    const pr = dir === 1 ? (controller.x - CFG.FX0) / FW : (CFG.FX1 - controller.x) / FW;
+    if (pr > 0.64 && Math.abs(controller.y - CY) < CFG.BOX_HALF + 45) {
+      isBreakaway = true;
     }
-    const framePadding = 140;
-    const frameW = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameXs) - fx), Math.abs(Math.max(...frameXs) - fx)) + framePadding);
-    const frameH = Math.max(1, 2 * Math.max(Math.abs(Math.min(...frameYs) - fy), Math.abs(Math.max(...frameYs) - fy)) + framePadding);
-    const fitZoom = Math.min(canvas.width / (zBase * frameW), canvas.height / (zBase * frameH));
-    view.zoom = Math.min(1.6, fitZoom);
+  }
+  const targetDip = (cam3d.autoDip && (chargingShot || fastShot || isPenalty))
+    ? 0.85
+    : (cam3d.autoDip && isBreakaway ? 0.55 : 0);
+  const dipRate = targetDip > cam3d.dip ? 4.2 : 1.5;
+  cam3d.dip = lerp(cam3d.dip, targetDip, 1 - Math.exp(-dipRate * safeDt));
+
+  let rigPx, rigPy, rigPz, rigTx, rigTy, rigTz, rigFov;
+
+  if (cam3d.mode === 'chase') {
+    const atkDir = cam3d.chaseAttackDir;
+    const goalX = atkDir === 1 ? CFG.FX1 : CFG.FX0;
+    const isGkDefending = !!(
+      me && me.role === 'GK' &&
+      (!controller || controller.team !== me.team) &&
+      ((S.attackDir[me.team] === 1 && bx < CX + 140) || (S.attackDir[me.team] === -1 && bx > CX - 140))
+    );
+
+    if (isPenalty && S.restart) {
+      const rx = S.restart.x;
+      const ry = S.restart.y;
+      const penGoalX = S.attackDir[S.restart.team] === 1 ? CFG.FX1 : CFG.FX0;
+      const penDir = penGoalX > rx ? 1 : -1;
+      rigPx = rx - penDir * 185;
+      rigPy = ry + 18;
+      rigPz = 64;
+      rigTx = penGoalX;
+      rigTy = CY;
+      rigTz = 18;
+      rigFov = 30;
+    } else if (isGkDefending) {
+      const ownDir = S.attackDir[me.team];
+      const dx = bx - me.x, dy = by - me.y;
+      const dl = Math.hypot(dx, dy) || 1;
+      const ux = dx / dl, uy = dy / dl;
+      rigPx = me.x - ux * 155 - ownDir * 25;
+      rigPy = me.y - uy * 155;
+      rigPz = 78;
+      rigTx = lerp(me.x, bx, 0.62);
+      rigTy = lerp(me.y, by, 0.62);
+      rigTz = 15;
+      rigFov = 38;
+    } else {
+      const anchor = me || controller || { x: bx, y: by };
+      const ax = lerp(anchor.x, bx, controller && controller === me ? 0.35 : 0.55);
+      const ay = lerp(anchor.y, by, controller && controller === me ? 0.35 : 0.55);
+
+      const gx = goalX - ax;
+      const gy = CY - ay;
+      const gl = Math.hypot(gx, gy) || 1;
+      let lx = lerp(atkDir, gx / gl, 0.58);
+      let ly = lerp(0, gy / gl, 0.58);
+      const ll = Math.hypot(lx, ly) || 1;
+      lx /= ll; ly /= ll;
+
+      const actionDip = clamp(cam3d.dip, 0, 1);
+      const backDist = lerp(235, 190, actionDip);
+      const camZ = lerp(96, 68, actionDip);
+      const sideSign = ay < CY ? 1 : -1;
+      const sideOff = sideSign * 26;
+
+      rigPx = ax - lx * backDist - ly * sideOff;
+      rigPy = ay - ly * backDist + lx * sideOff;
+      rigPz = Math.max(46, camZ);
+      rigTx = lerp(ax, goalX, 0.48);
+      rigTy = lerp(ay, CY, 0.42);
+      rigTz = 17;
+      rigFov = lerp(38, 33, actionDip);
+    }
   } else {
-    view.zoom = 1.6;
+    // Default: tilted broadcast / tactical 3D view keeping all 10 players & touchlines readable
+    const focusX = lerp(CX, bx, 0.22);
+    const focusY = lerp(CY + 8, by, 0.14);
+    const baseFov = 32;
+    const baseElev = 34 * (Math.PI / 180);
+
+    // Solve minimum distance so pitch bounds & all 10 players stay framed cleanly
+    const aspect = W / Math.max(1, H);
+    const tanV = Math.tan((baseFov * Math.PI) / 360);
+    const tanH = tanV * aspect;
+
+    let minX = CFG.FX0 - 34, maxX = CFG.FX1 + 34;
+    let minY = CFG.FY0 - 16, maxY = CFG.FY1 + 22;
+    for (const p of playersInterp) {
+      if (p.x - 24 < minX) minX = p.x - 24;
+      if (p.x + 24 > maxX) maxX = p.x + 24;
+      if (p.y - 24 < minY) minY = p.y - 24;
+      if (p.y + 24 > maxY) maxY = p.y + 24;
+    }
+
+    const halfSpanX = Math.max(Math.abs(maxX - focusX), Math.abs(minX - focusX));
+    let dist = Math.max(
+      halfSpanX / (tanH * 0.88) + (maxY - focusY) * Math.cos(baseElev),
+      ((maxY - minY) * 0.5 * Math.sin(baseElev)) / (tanV * 0.72) + 320,
+      1180
+    );
+
+    // One exact projection check on all pitch corners + player heads to guarantee zero clipping
+    const testCorners = [
+      { x: minX, y: minY, z: 0 },
+      { x: maxX, y: minY, z: 0 },
+      { x: minX, y: maxY, z: 0 },
+      { x: maxX, y: maxY, z: 0 },
+      ...playersInterp.map((p) => ({ x: p.x, y: p.y, z: PLAYER_H })),
+    ];
+    for (let iter = 0; iter < 2; iter++) {
+      const cPosX = lerp(CX, focusX, 0.7);
+      const cPosY = focusY + dist * Math.cos(baseElev);
+      const cPosZ = dist * Math.sin(baseElev);
+      const bTest = computeBasisForRig(cPosX, cPosY, cPosZ, focusX, focusY, 8, baseFov, W, H);
+      let reqScale = 1;
+      for (const pt of testCorners) {
+        const sp = projectWithBasis(pt.x, pt.y, pt.z, bTest.pos, bTest.F, bTest.R, bTest.U, bTest.f, W, H);
+        if (!sp) { reqScale = Math.max(reqScale, 1.25); continue; }
+        const nx = Math.abs(sp.x - W * 0.5) / (W * 0.46);
+        const nyTop = (H * 0.11 - sp.y) / (H * 0.4);
+        const nyBot = (sp.y - H * 0.92) / (H * 0.4);
+        if (nx > reqScale) reqScale = nx;
+        if (nyTop > 0) reqScale = Math.max(reqScale, 1 + nyTop * 0.55);
+        if (nyBot > 0) reqScale = Math.max(reqScale, 1 + nyBot * 0.55);
+      }
+      if (reqScale > 1.01) dist *= Math.min(1.35, reqScale);
+      else break;
+    }
+
+    const basePx = lerp(CX, focusX, 0.7);
+    const basePy = focusY + dist * Math.cos(baseElev);
+    const basePz = dist * Math.sin(baseElev);
+    const baseTx = focusX;
+    const baseTy = focusY;
+    const baseTz = 8;
+
+    if (cam3d.dip > 0.01) {
+      const atkDir = cam3d.chaseAttackDir;
+      const goalX = atkDir === 1 ? CFG.FX1 : CFG.FX0;
+      const dipMidX = lerp(bx, goalX, 0.45);
+      const dipMidY = lerp(by, CY, 0.45);
+      const dipElev = 21 * (Math.PI / 180);
+      const dipDist = dist * 0.68;
+      const dipPx = dipMidX - atkDir * 170;
+      const dipPy = dipMidY + dipDist * Math.cos(dipElev);
+      const dipPz = dipDist * Math.sin(dipElev);
+      const u = cam3d.dip;
+      rigPx = lerp(basePx, dipPx, u);
+      rigPy = lerp(basePy, dipPy, u);
+      rigPz = lerp(basePz, dipPz, u);
+      rigTx = lerp(baseTx, dipMidX, u);
+      rigTy = lerp(baseTy, dipMidY, u);
+      rigTz = lerp(baseTz, 15, u);
+      rigFov = lerp(baseFov, 29, u);
+    } else {
+      rigPx = basePx;
+      rigPy = basePy;
+      rigPz = basePz;
+      rigTx = baseTx;
+      rigTy = baseTy;
+      rigTz = baseTz;
+      rigFov = baseFov;
+    }
   }
 
   if (!camInit) {
-    view.camX = fx;
-    view.camY = fy;
+    cam3d.pos = { x: rigPx, y: rigPy, z: rigPz };
+    cam3d.target = { x: rigTx, y: rigTy, z: rigTz };
+    cam3d.fov = rigFov;
     camInit = true;
   } else {
-    const k = 1 - Math.exp(-9 * Math.min(0.05, Math.max(0.001, dt)));
-    view.camX = lerp(view.camX, fx, k);
-    view.camY = lerp(view.camY, fy, k);
+    const k = 1 - Math.exp(-8.5 * safeDt);
+    cam3d.pos.x = lerp(cam3d.pos.x, rigPx, k);
+    cam3d.pos.y = lerp(cam3d.pos.y, rigPy, k);
+    cam3d.pos.z = lerp(cam3d.pos.z, rigPz, k);
+    cam3d.target.x = lerp(cam3d.target.x, rigTx, k);
+    cam3d.target.y = lerp(cam3d.target.y, rigTy, k);
+    cam3d.target.z = lerp(cam3d.target.z, rigTz, k);
+    cam3d.fov = lerp(cam3d.fov, rigFov, k);
   }
+
+  view.camX = cam3d.target.x;
+  view.camY = cam3d.target.y;
+  view.zoom = clamp(1200 / Math.max(200, Math.hypot(cam3d.pos.x - cam3d.target.x, cam3d.pos.y - cam3d.target.y)), 0.7, 2.5);
+  setCameraBasis();
 }
 
 function getWorldTransform() {
-  const z = view.scale * view.zoom;
-  if (app.mode !== 'play') {
-    return { z: view.scale, tx: view.ox, ty: view.oy };
-  }
-  const tx = canvas.width / 2 - view.camX * z;
-  const ty = canvas.height / 2 - view.camY * z;
-  return { z, tx, ty };
+  return { z: view.scale, tx: view.ox, ty: view.oy };
 }
 
 function screenToWorld(clientX, clientY) {
   const local = clientToLocalPoint(clientX, clientY);
   const px = local.x * view.dpr;
   const py = local.y * view.dpr;
-  const { z, tx, ty } = getWorldTransform();
+  const W = cam3d.w || canvas.width || 1200;
+  const H = cam3d.h || canvas.height || 800;
+  const f = cam3d.f || ((H * 0.5) / Math.tan((cam3d.fov * Math.PI) / 360));
+  const u = (px - W * 0.5) / f;
+  const v = (H * 0.5 - py) / f;
+
+  const dx = cam3d.F.x + cam3d.R.x * u + cam3d.U.x * v;
+  const dy = cam3d.F.y + cam3d.R.y * u + cam3d.U.y * v;
+  const dz = cam3d.F.z + cam3d.R.z * u + cam3d.U.z * v;
+
+  // Exact ray/plane intersection with pitch plane z = 0 (invertible against project(x, y, 0))
+  const pos = cam3d.effPos;
+  if (dz < -1e-4) {
+    const t = -pos.z / dz;
+    if (t > 0 && t < 20000) {
+      return {
+        x: pos.x + dx * t,
+        y: pos.y + dy * t,
+      };
+    }
+  }
+  // Fallback when aiming at or above the horizon: project horizontally along ray
+  const hLen = Math.hypot(dx, dy) || 1;
   return {
-    x: (px - tx) / z,
-    y: (py - ty) / z,
+    x: pos.x + (dx / hLen) * 2400,
+    y: pos.y + (dy / hLen) * 2400,
   };
 }
 
@@ -391,10 +725,29 @@ function resize() {
   view.ox = (canvas.width - CFG.W * view.scale) / 2;
   view.oy = (canvas.height - CFG.H * view.scale) / 2;
   pitchCache = null;
+  setCameraBasis();
   document.body.classList.toggle('is-narrow', view.w <= 560);
   document.body.classList.toggle('is-short', view.h <= 480);
   updateMouseWorld();
   if (typeof refreshControlVisibility === 'function') refreshControlVisibility();
+}
+
+function handleHudCanvasClick(clientX, clientY) {
+  if (app.mode !== 'play' || app.paused) return false;
+  const local = clientToLocalPoint(clientX, clientY);
+  const hx = (local.x * view.dpr - view.ox) / view.scale;
+  const hy = (local.y * view.dpr - view.oy) / view.scale;
+  const rCam = cam3d.hudCamRect;
+  if (rCam && hx >= rCam.x && hx <= rCam.x + rCam.w && hy >= rCam.y && hy <= rCam.y + rCam.h) {
+    toggleCameraMode();
+    return true;
+  }
+  const rDip = cam3d.hudDipRect;
+  if (rDip && hx >= rDip.x && hx <= rDip.x + rDip.w && hy >= rDip.y && hy <= rDip.y + rDip.h) {
+    toggleAutoDip();
+    return true;
+  }
+  return false;
 }
 
 window.addEventListener('resize', resize);
@@ -455,6 +808,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (touchInput.active) return;
   if (app.mode !== 'play' || app.paused) return;
   markActivity();
+  if (e.button === 0 && handleHudCanvasClick(e.clientX, e.clientY)) return;
   if (e.button === 0) {
     input.mouseDown = true;
   }
@@ -487,6 +841,7 @@ canvas.addEventListener('wheel', (e) => {
 let canvasAimPointerId = null;
 canvas.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' || !touchInput.active) return;
+  if (handleHudCanvasClick(e.clientX, e.clientY)) return;
   if (canvasAimPointerId !== null) return;
   canvasAimPointerId = e.pointerId;
   const w = screenToWorld(e.clientX, e.clientY);
@@ -809,7 +1164,7 @@ function maybeSendInput(now) {
   sendNet({ type: 'input', ...payload });
 }
 
-/* ===================== 4. RENDERING ===================== */
+/* ===================== 4. RENDERING (3D PROJECTED ARENA & ARTICULATED RIGS) ===================== */
 function fmtClock(t) {
   t = Math.max(0, Math.floor(t));
   return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
@@ -822,7 +1177,6 @@ function roundRectPath(x, y, w, h, r) {
   ctx.arcTo(x + w, y, x + w, y + h, rr);
   ctx.arcTo(x + w, y + h, x, y + h, rr);
   ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
   ctx.closePath();
 }
 
@@ -832,99 +1186,28 @@ function ensurePitchCache() {
   const scale = Math.max(1, Math.min(2, view.scale || 1));
   c.width = Math.round(CFG.W * scale);
   c.height = Math.round(CFG.H * scale);
-  const g = c.getContext('2d');
-  g.setTransform(scale, 0, 0, scale, 0, 0);
-
-  g.fillStyle = '#0d1520';
-  g.fillRect(0, 0, CFG.W, CFG.H);
-  g.fillStyle = '#183a24';
-  const rr = Math.min(14, (FW + 52) / 2, (FH + 44) / 2);
-  const px = CFG.FX0 - 26, py = CFG.FY0 - 22, pw = FW + 52, ph = FH + 44;
-  g.beginPath();
-  g.moveTo(px + rr, py);
-  g.arcTo(px + pw, py, px + pw, py + ph, rr);
-  g.arcTo(px + pw, py + ph, px, py + ph, rr);
-  g.arcTo(px, py + ph, px, py, rr);
-  g.arcTo(px, py, px + pw, py, rr);
-  g.closePath();
-  g.fill();
-  g.strokeStyle = 'rgba(255,255,255,0.08)';
-  g.lineWidth = 1.5;
-  g.stroke();
-
-  const stripes = 14, sw = FW / stripes;
-  for (let i = 0; i < stripes; i++) {
-    g.fillStyle = i % 2 ? '#216336' : '#256d3b';
-    g.fillRect(CFG.FX0 + i * sw, CFG.FY0, sw + 0.5, FH);
-  }
-
-  const grad = g.createRadialGradient(CX, CY, FH * 0.2, CX, CY, FW * 0.68);
-  grad.addColorStop(0, 'rgba(255,255,255,0.04)');
-  grad.addColorStop(1, 'rgba(0,0,0,0.16)');
-  g.fillStyle = grad;
-  g.fillRect(CFG.FX0, CFG.FY0, FW, FH);
-
-  g.strokeStyle = 'rgba(248,250,252,0.82)';
-  g.lineWidth = 2;
-  g.strokeRect(CFG.FX0, CFG.FY0, FW, FH);
-  g.beginPath(); g.moveTo(CX, CFG.FY0); g.lineTo(CX, CFG.FY1); g.stroke();
-  g.beginPath(); g.arc(CX, CY, CFG.CENTER_R, 0, Math.PI * 2); g.stroke();
-  g.fillStyle = 'rgba(248,250,252,0.9)';
-  g.beginPath(); g.arc(CX, CY, 3.2, 0, Math.PI * 2); g.fill();
-
-  const cr = 16;
-  g.beginPath(); g.arc(CFG.FX0, CFG.FY0, cr, 0, Math.PI / 2); g.stroke();
-  g.beginPath(); g.arc(CFG.FX0, CFG.FY1, cr, -Math.PI / 2, 0); g.stroke();
-  g.beginPath(); g.arc(CFG.FX1, CFG.FY0, cr, Math.PI / 2, Math.PI); g.stroke();
-  g.beginPath(); g.arc(CFG.FX1, CFG.FY1, cr, Math.PI, Math.PI * 1.5); g.stroke();
-
-  const dAng = Math.acos((CFG.BOX_DEPTH - CFG.PEN_SPOT) / CFG.CENTER_R);
-  for (const left of [true, false]) {
-    const gx = left ? CFG.FX0 : CFG.FX1, s = left ? 1 : -1;
-    g.strokeStyle = 'rgba(248,250,252,0.82)';
-    g.lineWidth = 2;
-    g.strokeRect(left ? gx : gx - CFG.BOX_DEPTH, CY - CFG.BOX_HALF, CFG.BOX_DEPTH, CFG.BOX_HALF * 2);
-    g.strokeRect(left ? gx : gx - CFG.AREA_DEPTH, CY - CFG.AREA_HALF, CFG.AREA_DEPTH, CFG.AREA_HALF * 2);
-    g.fillStyle = 'rgba(248,250,252,0.9)';
-    g.beginPath(); g.arc(gx + s * CFG.PEN_SPOT, CY, 3, 0, Math.PI * 2); g.fill();
-
-    g.beginPath();
-    g.arc(gx + s * CFG.PEN_SPOT, CY, CFG.CENTER_R, left ? -dAng : Math.PI - dAng, left ? dAng : Math.PI + dAng);
-    g.stroke();
-
-    const nx = left ? gx - CFG.GOAL_DEPTH : gx;
-    g.fillStyle = 'rgba(10, 15, 22, 0.32)';
-    g.fillRect(nx, CY - CFG.GOAL_HALF, CFG.GOAL_DEPTH, CFG.GOAL_HALF * 2);
-    g.strokeStyle = 'rgba(255,255,255,0.18)';
-    g.lineWidth = 1;
-    for (let y = CY - CFG.GOAL_HALF; y <= CY + CFG.GOAL_HALF; y += 10) {
-      g.beginPath(); g.moveTo(nx, y); g.lineTo(nx + CFG.GOAL_DEPTH, y); g.stroke();
-    }
-    for (let x = nx; x <= nx + CFG.GOAL_DEPTH; x += 9) {
-      g.beginPath(); g.moveTo(x, CY - CFG.GOAL_HALF); g.lineTo(x, CY + CFG.GOAL_HALF); g.stroke();
-    }
-    g.strokeStyle = '#e2e8f0';
-    g.lineWidth = 2.5;
-    g.strokeRect(nx, CY - CFG.GOAL_HALF, CFG.GOAL_DEPTH, CFG.GOAL_HALF * 2);
-  }
-  for (const q of POSTS) {
-    g.fillStyle = '#f8fafc';
-    g.strokeStyle = 'rgba(15,23,42,0.75)';
-    g.lineWidth = 1.5;
-    g.beginPath(); g.arc(q.x, q.y, CFG.POST_R, 0, Math.PI * 2); g.fill(); g.stroke();
-  }
   pitchCache = c;
   return c;
 }
 
-function drawPitch() {
-  ctx.drawImage(ensurePitchCache(), 0, 0, CFG.W, CFG.H);
-}
-
 function hexToRgb(hex) {
-  const h = hex.replace('#', '');
+  const h = String(hex || '#3b82f6').replace('#', '');
   const v = parseInt(h.length === 3 ? h.replace(/(.)/g, '$1$1') : h, 16);
   return { r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255 };
+}
+
+function rgbToHex(r, g, b) {
+  const c = (n) => clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+function shadeHex(hex, amt) {
+  const { r, g, b } = hexToRgb(hex);
+  if (amt >= 0) {
+    return rgbToHex(r + (255 - r) * amt, g + (255 - g) * amt, b + (255 - b) * amt);
+  }
+  const f = 1 + amt;
+  return rgbToHex(r * f, g * f, b * f);
 }
 
 function isLightColor(hex) {
@@ -977,6 +1260,628 @@ function getLocalKickState(me) {
   };
 }
 
+// ---------- Deterministic Stadium Crowd & FX State ----------
+const CROWD_DOTS = (() => {
+  const dots = [];
+  let seed = 1337;
+  const sr = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  // Far touchline stand
+  for (let i = 0; i < 180; i++) {
+    dots.push({
+      x: lerp(CFG.FX0 - 80, CFG.FX1 + 80, sr()),
+      y: lerp(CFG.FY0 - 125, CFG.FY0 - 52, sr()),
+      z: lerp(10, 56, sr()),
+      c: sr(),
+    });
+  }
+  // Behind left and right goal stands
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 65; i++) {
+      dots.push({
+        x: side === -1 ? lerp(CFG.FX0 - 120, CFG.FX0 - 58, sr()) : lerp(CFG.FX1 + 58, CFG.FX1 + 120, sr()),
+        y: lerp(CFG.FY0 - 30, CFG.FY1 + 30, sr()),
+        z: lerp(10, 52, sr()),
+        c: sr(),
+      });
+    }
+  }
+  return dots;
+})();
+
+const netState = [
+  { amp: 0, t: 0, hitY: CY, hitZ: 18, vx: -1, vy: 0 }, // Left goal (x = FX0)
+  { amp: 0, t: 0, hitY: CY, hitZ: 18, vx: 1, vy: 0 },  // Right goal (x = FX1)
+];
+
+const ballVis = {
+  z: CFG.BALL_R,
+  vz: 0,
+  rot: 0,
+  lastSpeed: 0,
+  lastPhase: 'restart',
+  trail: [],
+};
+
+const fxParticles = [];
+const playerAnims = new Map();
+
+function spawnDustBurst(x, y, z, count, speedScale, color = 'turf', dirAng = null) {
+  for (let i = 0; i < count; i++) {
+    if (fxParticles.length >= 96) fxParticles.shift();
+    const ang = dirAng !== null ? dirAng + (Math.random() - 0.5) * 1.4 : Math.random() * Math.PI * 2;
+    const sp = (18 + Math.random() * 52) * speedScale;
+    fxParticles.push({
+      x,
+      y,
+      z: Math.max(1, z),
+      vx: Math.cos(ang) * sp,
+      vy: Math.sin(ang) * sp,
+      vz: 16 + Math.random() * 38 * speedScale,
+      r: 1.6 + Math.random() * 2.2,
+      life: 0,
+      maxLife: 0.34 + Math.random() * 0.24,
+      kind: color,
+    });
+  }
+}
+
+function triggerNetRipple(goalIdx, hitY, hitZ, vx, vy, amp) {
+  const n = netState[goalIdx];
+  if (!n) return;
+  n.amp = Math.max(n.amp * 0.4, clamp(amp, 0.35, 1.4));
+  n.t = 0;
+  n.hitY = clamp(hitY, CY - CFG.GOAL_HALF + 8, CY + CFG.GOAL_HALF - 8);
+  n.hitZ = clamp(hitZ, 6, GOAL_H - 6);
+  const vl = Math.hypot(vx, vy) || 1;
+  n.vx = vx / vl;
+  n.vy = vy / vl;
+}
+
+function handleSimEvents(events) {
+  if (!Array.isArray(events) || !events.length) return;
+  const S = app.S;
+  for (const ev of events) {
+    if (!ev || !ev.type) continue;
+    if (ev.type === 'post') {
+      cam3d.shake = Math.max(cam3d.shake, 0.58);
+      spawnDustBurst(ev.x, ev.y, 14, 12, 1.35, 'spark');
+    } else if (ev.type === 'goal' && S) {
+      cam3d.shake = Math.max(cam3d.shake, 0.46);
+      const b = S.ball;
+      const goalIdx = b.x < CX ? 0 : 1;
+      const outDir = goalIdx === 0 ? -1 : 1;
+      triggerNetRipple(goalIdx, b.y, clamp(ballVis.z + 10, 12, GOAL_H * 0.72), outDir, b.vy * 0.002, 1.25);
+      spawnDustBurst(b.x, b.y, 8, 12, 1.1, 'dust');
+    } else if (ev.type === 'save') {
+      cam3d.shake = Math.max(cam3d.shake, ev.parry ? 0.35 : 0.18);
+      if (S) spawnDustBurst(S.ball.x, S.ball.y, ballVis.z, 8, 1.0, 'dust');
+    }
+  }
+}
+
+function getAnimState(p) {
+  let st = playerAnims.get(p.id);
+  if (!st) {
+    st = {
+      stridePhase: (p.slot * 1.3) % (Math.PI * 2),
+      runBlend: 0,
+      kickTimer: 0,
+      kickStrength: 0,
+      prevCharging: null,
+      diveBlend: 0,
+      tackleBlend: 0,
+      lungeFxTimer: 0,
+      diveDirSign: 1,
+    };
+    playerAnims.set(p.id, st);
+  }
+  return st;
+}
+
+function updateVisualEffects(S, prevS, a, dt) {
+  const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+  cam3d.shake = Math.max(0, cam3d.shake - safeDt * 2.3);
+
+  for (let i = 0; i < 2; i++) {
+    const n = netState[i];
+    if (n.amp > 0.002) {
+      n.t += safeDt;
+      n.amp *= Math.exp(-3.0 * safeDt);
+      if (n.amp < 0.004) n.amp = 0;
+    }
+  }
+
+  for (let i = fxParticles.length - 1; i >= 0; i--) {
+    const pt = fxParticles[i];
+    pt.life += safeDt;
+    if (pt.life >= pt.maxLife) {
+      fxParticles.splice(i, 1);
+      continue;
+    }
+    pt.vz -= 190 * safeDt;
+    pt.x += pt.vx * safeDt;
+    pt.y += pt.vy * safeDt;
+    pt.z = Math.max(0.5, pt.z + pt.vz * safeDt);
+    pt.vx *= Math.exp(-3.2 * safeDt);
+    pt.vy *= Math.exp(-3.2 * safeDt);
+  }
+
+  if (!S || app.mode !== 'play') {
+    ballVis.trail.length = 0;
+    ballVis.z = CFG.BALL_R;
+    ballVis.vz = 0;
+    return;
+  }
+
+  // Ball visual elevation, spin rotation & speed trail
+  const b = S.ball;
+  const prevB = prevS?.ball;
+  const canInterpB = prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160;
+  const bx = canInterpB ? lerp(prevB.x, b.x, a) : b.x;
+  const by = canInterpB ? lerp(prevB.y, b.y, a) : b.y;
+  const bvx = canInterpB ? lerp(prevB.vx, b.vx, a) : b.vx;
+  const bvy = canInterpB ? lerp(prevB.vy, b.vy, a) : b.vy;
+  const speed = Math.hypot(bvx, bvy);
+
+  if (speed - ballVis.lastSpeed > 180 && speed > 280 && !S.controllerId) {
+    const kickPower = clamp((speed - 240) / 850, 0.15, 1);
+    ballVis.vz = Math.max(ballVis.vz, lerp(24, 118, kickPower));
+    spawnDustBurst(bx, by, 2, Math.round(5 + kickPower * 6), 0.7 + kickPower * 0.6, 'turf', Math.atan2(-bvy, -bvx));
+    if (speed > 680) cam3d.shake = Math.max(cam3d.shake, 0.18);
+  }
+  if (S.phase === 'goal' && ballVis.lastPhase !== 'goal') {
+    const goalIdx = bx < CX ? 0 : 1;
+    triggerNetRipple(goalIdx, by, clamp(ballVis.z + 8, 12, GOAL_H * 0.75), goalIdx === 0 ? -1 : 1, bvy * 0.002, 1.2);
+  }
+  ballVis.lastPhase = S.phase;
+  ballVis.lastSpeed = speed;
+
+  if (S.controllerId) {
+    ballVis.z = lerp(ballVis.z, CFG.BALL_R, 1 - Math.exp(-16 * safeDt));
+    ballVis.vz = 0;
+  } else {
+    ballVis.vz -= 340 * safeDt;
+    ballVis.z += ballVis.vz * safeDt;
+    if (ballVis.z <= CFG.BALL_R) {
+      ballVis.z = CFG.BALL_R;
+      if (Math.abs(ballVis.vz) > 22) {
+        ballVis.vz = -ballVis.vz * 0.45;
+        spawnDustBurst(bx, by, 1, 3, 0.4, 'dust');
+      } else {
+        ballVis.vz = 0;
+      }
+    }
+    if (ballVis.z > GOAL_H * 0.85) {
+      ballVis.z = GOAL_H * 0.85;
+      ballVis.vz = Math.min(0, ballVis.vz);
+    }
+  }
+  ballVis.rot += (speed * 0.025 + Math.abs(b.spin || 0) * 6) * safeDt;
+
+  if (speed > 260) {
+    ballVis.trail.push({ x: bx, y: by, z: ballVis.z, speed });
+    if (ballVis.trail.length > 14) ballVis.trail.shift();
+  } else if (ballVis.trail.length > 0) {
+    ballVis.trail.shift();
+  }
+
+  // Deterministic per-player articulated animation states
+  for (let i = 0; i < S.players.length; i++) {
+    const p = S.players[i];
+    const anim = getAnimState(p);
+    const pSpeed = Math.hypot(p.vx, p.vy);
+
+    if (pSpeed > 8 && !p.lungeKind) {
+      anim.stridePhase += (pSpeed / 25) * safeDt * Math.PI;
+    }
+    const targetRun = p.lungeKind ? 0 : clamp(pSpeed / 120, 0, 1);
+    anim.runBlend = lerp(anim.runBlend, targetRun, 1 - Math.exp(-12 * safeDt));
+
+    if (anim.prevCharging && !p.charging) {
+      anim.kickTimer = 0.34;
+      anim.kickStrength = anim.prevCharging === 'shot' ? 1 : 0.72;
+      spawnDustBurst(p.x, p.y, 1.5, 5, 0.65, 'turf', p.dir + Math.PI);
+    }
+    anim.prevCharging = p.charging || null;
+    if (anim.kickTimer > 0) {
+      anim.kickTimer = Math.max(0, anim.kickTimer - safeDt);
+    }
+
+    const isDive = p.lungeKind === 'dive';
+    const isTackle = p.lungeKind === 'tackle';
+    anim.diveBlend = lerp(anim.diveBlend, isDive ? 1 : 0, 1 - Math.exp(-(isDive ? 16 : 9) * safeDt));
+    anim.tackleBlend = lerp(anim.tackleBlend, isTackle ? 1 : 0, 1 - Math.exp(-(isTackle ? 18 : 10) * safeDt));
+
+    if (isDive && pSpeed > 15) {
+      const fx = Math.cos(p.dir), fy = Math.sin(p.dir);
+      const cross = fx * p.vy - fy * p.vx;
+      anim.diveDirSign = cross >= 0 ? 1 : -1;
+    }
+    if (p.lungeKind) {
+      anim.lungeFxTimer -= safeDt;
+      if (anim.lungeFxTimer <= 0) {
+        anim.lungeFxTimer = 0.065;
+        spawnDustBurst(p.x, p.y, 1.2, 2, 0.55, 'turf', Math.atan2(-p.vy, -p.vx));
+      }
+    } else {
+      anim.lungeFxTimer = 0;
+    }
+  }
+}
+
+// ---------- 3D Projection Drawing Primitives ----------
+function poly3(points, fill, stroke = null, lineW = 1) {
+  const s = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = project(points[i].x, points[i].y, points[i].z ?? 0);
+    if (!p) return null;
+    s.push(p);
+  }
+  ctx.beginPath();
+  ctx.moveTo(s[0].x, s[0].y);
+  for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+  ctx.closePath();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineW;
+    ctx.stroke();
+  }
+  return s;
+}
+
+function polyShaded3(points, lightCol, darkCol) {
+  const s = [];
+  let minX = Infinity, maxX = -Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const p = project(points[i].x, points[i].y, points[i].z ?? 0);
+    if (!p) return null;
+    s.push(p);
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+  }
+  const grad = ctx.createLinearGradient(minX, 0, Math.max(minX + 1, maxX), 0);
+  grad.addColorStop(0, lightCol);
+  grad.addColorStop(1, darkCol);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(s[0].x, s[0].y);
+  for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+  ctx.closePath();
+  ctx.fill();
+  return s;
+}
+
+function line3(a, b, color, width = 1.5, cap = 'butt') {
+  const p1 = project(a.x, a.y, a.z ?? 0);
+  const p2 = project(b.x, b.y, b.z ?? 0);
+  if (!p1 || !p2) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = cap;
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.stroke();
+}
+
+function capsule3(a, b, widthWorld, color) {
+  const p1 = project(a.x, a.y, a.z ?? 0);
+  const p2 = project(b.x, b.y, b.z ?? 0);
+  if (!p1 || !p2) return null;
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.2, widthWorld * ((p1.s + p2.s) * 0.5));
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  return { p1, p2 };
+}
+
+function disc3(p, rWorld, color, stroke = null, strokeW = 1) {
+  const s = project(p.x, p.y, p.z ?? 0);
+  if (!s) return null;
+  const r = Math.max(1.1, rWorld * s.s);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = strokeW;
+    ctx.stroke();
+  }
+  return s;
+}
+
+function groundRing3(cx, cy, r, color, widthPx = 2, segs = 28) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = widthPx;
+  ctx.beginPath();
+  let started = false;
+  for (let i = 0; i <= segs; i++) {
+    const ang = (i / segs) * Math.PI * 2;
+    const p = project(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r, 0.25);
+    if (!p) { started = false; continue; }
+    if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+  }
+  ctx.stroke();
+}
+
+function groundArc3(cx, cy, r, a0, a1, color, widthPx = 2, segs = 24) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = widthPx;
+  ctx.beginPath();
+  let started = false;
+  for (let i = 0; i <= segs; i++) {
+    const ang = lerp(a0, a1, i / segs);
+    const p = project(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r, 0.25);
+    if (!p) { started = false; continue; }
+    if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+  }
+  ctx.stroke();
+}
+
+function groundEllipse3(cx, cy, rx, ry, color) {
+  const s = project(cx, cy, 0.15);
+  if (!s) return;
+  const pxRight = project(cx + rx, cy, 0.15);
+  const pxDown = project(cx, cy + ry, 0.15);
+  const rScreenX = pxRight ? Math.hypot(pxRight.x - s.x, pxRight.y - s.y) : rx * s.s;
+  const rScreenY = pxDown ? Math.hypot(pxDown.x - s.x, pxDown.y - s.y) : ry * s.s * 0.55;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(s.x, s.y, Math.max(1.5, rScreenX), Math.max(1, rScreenY), 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function groundDisc3(cx, cy, rWorld, color) {
+  groundEllipse3(cx, cy, rWorld, rWorld, color);
+}
+
+// ---------- Stadium, Floodlights & 3D Pitch ----------
+function drawStadiumBackdrop() {
+  const W = cam3d.w, H = cam3d.h;
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#070b11');
+  bg.addColorStop(0.45, '#0a0f16');
+  bg.addColorStop(1, '#0d1520');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle floodlight sky blooms at the 4 stadium corners
+  const towers = [
+    { x: CFG.FX0 - 80, y: CFG.FY0 - 95, z: 165 },
+    { x: CFG.FX1 + 80, y: CFG.FY0 - 95, z: 165 },
+    { x: CFG.FX0 - 80, y: CFG.FY1 + 95, z: 165 },
+    { x: CFG.FX1 + 80, y: CFG.FY1 + 95, z: 165 },
+  ];
+  for (const t of towers) {
+    const p = project(t.x, t.y, t.z);
+    if (!p) continue;
+    const rad = Math.max(40, 175 * p.s);
+    const g = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, rad);
+    g.addColorStop(0, 'rgba(226, 240, 255, 0.22)');
+    g.addColorStop(0.3, 'rgba(148, 197, 255, 0.08)');
+    g.addColorStop(1, 'rgba(10, 15, 22, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Far stepped stadium stand
+  const standL = CFG.FX0 - 130, standR = CFG.FX1 + 130;
+  poly3([
+    { x: standL, y: CFG.FY0 - 46, z: 0 },
+    { x: standR, y: CFG.FY0 - 46, z: 0 },
+    { x: standR, y: CFG.FY0 - 138, z: 66 },
+    { x: standL, y: CFG.FY0 - 138, z: 66 },
+  ], '#0b131f');
+  for (let tier = 0; tier < 5; tier++) {
+    const y0 = CFG.FY0 - 50 - tier * 17;
+    const y1 = y0 - 12;
+    const z0 = 4 + tier * 12;
+    const z1 = z0 + 9;
+    poly3([
+      { x: standL, y: y0, z: z0 },
+      { x: standR, y: y0, z: z0 },
+      { x: standR, y: y1, z: z1 },
+      { x: standL, y: y1, z: z1 },
+    ], tier % 2 === 0 ? '#0f1b2b' : '#122236');
+  }
+
+  // End stands behind goals
+  for (const side of [-1, 1]) {
+    const x0 = side === -1 ? CFG.FX0 - 52 : CFG.FX1 + 52;
+    const x1 = side === -1 ? CFG.FX0 - 134 : CFG.FX1 + 134;
+    poly3([
+      { x: x0, y: CFG.FY0 - 45, z: 0 },
+      { x: x0, y: CFG.FY1 + 45, z: 0 },
+      { x: x1, y: CFG.FY1 + 45, z: 58 },
+      { x: x1, y: CFG.FY0 - 45, z: 58 },
+    ], '#0b1421');
+  }
+
+  // Crowd dots
+  for (let i = 0; i < CROWD_DOTS.length; i++) {
+    const d = CROWD_DOTS[i];
+    const p = project(d.x, d.y, d.z);
+    if (!p) continue;
+    const r = Math.max(1, 1.9 * p.s);
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = d.c > 0.86 ? '#facc15' : d.c > 0.66 ? '#3b82f6' : d.c > 0.48 ? '#e63946' : '#3d5570';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPitchSurface3D() {
+  // Dark outer turf apron
+  poly3([
+    { x: CFG.FX0 - 42, y: CFG.FY0 - 30, z: 0 },
+    { x: CFG.FX1 + 42, y: CFG.FY0 - 30, z: 0 },
+    { x: CFG.FX1 + 42, y: CFG.FY1 + 30, z: 0 },
+    { x: CFG.FX0 - 42, y: CFG.FY1 + 30, z: 0 },
+  ], '#132f1e', 'rgba(255,255,255,0.08)', 1.5);
+
+  // Alternating mowing stripes (14 crisp bands across pitch length)
+  const stripes = 14;
+  const sw = FW / stripes;
+  for (let i = 0; i < stripes; i++) {
+    const x0 = CFG.FX0 + i * sw;
+    const x1 = x0 + sw + 0.4;
+    poly3([
+      { x: x0, y: CFG.FY0, z: 0.02 },
+      { x: x1, y: CFG.FY0, z: 0.02 },
+      { x: x1, y: CFG.FY1, z: 0.02 },
+      { x: x0, y: CFG.FY1, z: 0.02 },
+    ], i % 2 ? '#1e5b32' : '#246a3b');
+  }
+
+  // Subtle radial floodlight falloff over center turf so kits pop cleanly
+  const centerProj = project(CX, CY, 0);
+  const edgeProj = project(CFG.FX1, CY, 0);
+  if (centerProj) {
+    const rad = edgeProj ? Math.max(120, Math.hypot(edgeProj.x - centerProj.x, edgeProj.y - centerProj.y) * 1.2) : cam3d.w * 0.55;
+    const g = ctx.createRadialGradient(centerProj.x, centerProj.y, rad * 0.12, centerProj.x, centerProj.y, rad);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.055)');
+    g.addColorStop(0.65, 'rgba(15, 23, 42, 0.03)');
+    g.addColorStop(1, 'rgba(6, 10, 18, 0.28)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(centerProj.x, centerProj.y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Crisp chalk markings
+  const chalk = 'rgba(248, 250, 252, 0.84)';
+  const chalkSoft = 'rgba(248, 250, 252, 0.72)';
+  const lineW = clamp((project(CX, CY, 0)?.s || 1) * 1.85, 1.3, 2.8);
+
+  // Touchlines & goal lines
+  line3({ x: CFG.FX0, y: CFG.FY0, z: 0.1 }, { x: CFG.FX1, y: CFG.FY0, z: 0.1 }, chalk, lineW);
+  line3({ x: CFG.FX1, y: CFG.FY0, z: 0.1 }, { x: CFG.FX1, y: CFG.FY1, z: 0.1 }, chalk, lineW);
+  line3({ x: CFG.FX1, y: CFG.FY1, z: 0.1 }, { x: CFG.FX0, y: CFG.FY1, z: 0.1 }, chalk, lineW);
+  line3({ x: CFG.FX0, y: CFG.FY1, z: 0.1 }, { x: CFG.FX0, y: CFG.FY0, z: 0.1 }, chalk, lineW);
+
+  // Halfway line, center circle & spot
+  line3({ x: CX, y: CFG.FY0, z: 0.1 }, { x: CX, y: CFG.FY1, z: 0.1 }, chalkSoft, lineW);
+  groundRing3(CX, CY, CFG.CENTER_R, chalkSoft, lineW, 36);
+  groundDisc3(CX, CY, 3.4, chalk);
+
+  // Corner arcs
+  const cr = 18;
+  groundArc3(CFG.FX0, CFG.FY0, cr, 0, Math.PI / 2, chalkSoft, lineW, 8);
+  groundArc3(CFG.FX0, CFG.FY1, cr, -Math.PI / 2, 0, chalkSoft, lineW, 8);
+  groundArc3(CFG.FX1, CFG.FY0, cr, Math.PI / 2, Math.PI, chalkSoft, lineW, 8);
+  groundArc3(CFG.FX1, CFG.FY1, cr, Math.PI, Math.PI * 1.5, chalkSoft, lineW, 8);
+
+  // Penalty boxes, 6-yard boxes, penalty spots & D arcs
+  const dAng = Math.acos((CFG.BOX_DEPTH - CFG.PEN_SPOT) / CFG.CENTER_R);
+  for (const left of [true, false]) {
+    const gx = left ? CFG.FX0 : CFG.FX1;
+    const s = left ? 1 : -1;
+    const bx0 = left ? gx : gx - CFG.BOX_DEPTH;
+    const bx1 = left ? gx + CFG.BOX_DEPTH : gx;
+    const ax0 = left ? gx : gx - CFG.AREA_DEPTH;
+    const ax1 = left ? gx + CFG.AREA_DEPTH : gx;
+
+    line3({ x: bx0, y: CY - CFG.BOX_HALF, z: 0.1 }, { x: bx1, y: CY - CFG.BOX_HALF, z: 0.1 }, chalkSoft, lineW);
+    line3({ x: bx1, y: CY - CFG.BOX_HALF, z: 0.1 }, { x: bx1, y: CY + CFG.BOX_HALF, z: 0.1 }, chalkSoft, lineW);
+    line3({ x: bx0, y: CY + CFG.BOX_HALF, z: 0.1 }, { x: bx1, y: CY + CFG.BOX_HALF, z: 0.1 }, chalkSoft, lineW);
+    line3({ x: bx0, y: CY - CFG.BOX_HALF, z: 0.1 }, { x: bx0, y: CY + CFG.BOX_HALF, z: 0.1 }, chalkSoft, lineW);
+
+    line3({ x: ax0, y: CY - CFG.AREA_HALF, z: 0.1 }, { x: ax1, y: CY - CFG.AREA_HALF, z: 0.1 }, chalkSoft, lineW);
+    line3({ x: ax1, y: CY - CFG.AREA_HALF, z: 0.1 }, { x: ax1, y: CY + CFG.AREA_HALF, z: 0.1 }, chalkSoft, lineW);
+    line3({ x: ax0, y: CY + CFG.AREA_HALF, z: 0.1 }, { x: ax1, y: CY + CFG.AREA_HALF, z: 0.1 }, chalkSoft, lineW);
+    line3({ x: ax0, y: CY - CFG.AREA_HALF, z: 0.1 }, { x: ax0, y: CY + CFG.AREA_HALF, z: 0.1 }, chalkSoft, lineW);
+
+    groundDisc3(gx + s * CFG.PEN_SPOT, CY, 3.1, chalk);
+    groundArc3(
+      gx + s * CFG.PEN_SPOT,
+      CY,
+      CFG.CENTER_R,
+      left ? -dAng : Math.PI - dAng,
+      left ? dAng : Math.PI + dAng,
+      chalkSoft,
+      lineW,
+      16
+    );
+  }
+}
+
+function pushAdBoardDrawables(queue, S) {
+  const colors = ['#1d6fe8', '#10b981', '#e63946', '#f59e0b', '#38bdf8'];
+  const boardH = 14;
+  // Far touchline LED boards
+  const segCount = 10;
+  const segW = (FW + 40) / segCount;
+  const yFar = CFG.FY0 - 26;
+  for (let i = 0; i < segCount; i++) {
+    const x0 = CFG.FX0 - 20 + i * segW;
+    const x1 = x0 + segW - 2;
+    const col = colors[i % colors.length];
+    const center = { x: (x0 + x1) * 0.5, y: yFar, z: boardH * 0.5 };
+    const cp = project(center.x, center.y, center.z);
+    if (!cp) continue;
+    queue.push({
+      zc: cp.zc,
+      draw: () => {
+        poly3([
+          { x: x0, y: yFar, z: 0 },
+          { x: x1, y: yFar, z: 0 },
+          { x: x1, y: yFar, z: boardH },
+          { x: x0, y: yFar, z: boardH },
+        ], '#0f1d2e', 'rgba(255,255,255,0.12)', 1);
+        line3({ x: x0 + 6, y: yFar + 0.5, z: boardH * 0.52 }, { x: x1 - 6, y: yFar + 0.5, z: boardH * 0.52 }, col, Math.max(1.4, 2.2 * cp.s));
+      },
+    });
+  }
+
+  // Left and right endline boards outside goal mouths
+  const endSegments = [
+    [CFG.FY0 - 20, CY - CFG.GOAL_HALF - 26],
+    [CY + CFG.GOAL_HALF + 26, CFG.FY1 + 20],
+  ];
+  for (const side of [0, 1]) {
+    const xEnd = side === 0 ? CFG.FX0 - 40 : CFG.FX1 + 40;
+    const teamCol = S ? S.teamColors[side] : colors[side];
+    for (let sIdx = 0; sIdx < endSegments.length; sIdx++) {
+      const [y0, y1] = endSegments[sIdx];
+      const cp = project(xEnd, (y0 + y1) * 0.5, boardH * 0.5);
+      if (!cp) continue;
+      queue.push({
+        zc: cp.zc,
+        draw: () => {
+          poly3([
+            { x: xEnd, y: y0, z: 0 },
+            { x: xEnd, y: y1, z: 0 },
+            { x: xEnd, y: y1, z: boardH },
+            { x: xEnd, y: y0, z: boardH },
+          ], '#0f1d2e', 'rgba(255,255,255,0.12)', 1);
+          line3(
+            { x: xEnd, y: y0 + 14, z: boardH * 0.5 },
+            { x: xEnd, y: y1 - 14, z: boardH * 0.5 },
+            teamCol,
+            Math.max(1.4, 2.1 * cp.s)
+          );
+        },
+      });
+    }
+  }
+}
+
 function drawTrajectory(S, p, liveAimAng) {
   const { speed, spin } = kickParams(p);
   const ang = Number.isFinite(liveAimAng) ? liveAimAng : p.aimAng;
@@ -985,181 +1890,705 @@ function drawTrajectory(S, p, liveAimAng) {
     vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, spin,
   };
   const isPass = p.charging === 'pass';
+  const pts = [{ x: sim.x, y: sim.y }];
   const dots = [];
-  ctx.beginPath();
-  ctx.moveTo(sim.x, sim.y);
   for (let i = 0; i < 72; i++) {
     ballPhysicsStep(sim, CFG.DT);
-    if (i % 3 === 0) ctx.lineTo(sim.x, sim.y);
+    if (i % 3 === 0) pts.push({ x: sim.x, y: sim.y });
     if (i % 4 === 0) dots.push({ x: sim.x, y: sim.y, alpha: (1 - i / 76) * 0.92 });
     if (sim.vx === 0 && sim.vy === 0) break;
   }
-  ctx.strokeStyle = isPass ? 'rgba(248,250,252,0.35)' : 'rgba(251,191,36,0.45)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([4, 4]);
+
+  ctx.save();
+  ctx.strokeStyle = isPass ? 'rgba(248,250,252,0.45)' : 'rgba(251,191,36,0.58)';
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath();
+  let started = false;
+  for (let i = 0; i < pts.length; i++) {
+    const sp = project(pts[i].x, pts[i].y, 1.4);
+    if (!sp) { started = false; continue; }
+    if (!started) { ctx.moveTo(sp.x, sp.y); started = true; } else ctx.lineTo(sp.x, sp.y);
+  }
   ctx.stroke();
   ctx.setLineDash([]);
+
   for (let i = 0; i < dots.length; i++) {
     const d = dots[i];
+    const sp = project(d.x, d.y, 1.6);
+    if (!sp) continue;
     ctx.fillStyle = isPass ? `rgba(248,250,252,${d.alpha})` : `rgba(251,191,36,${d.alpha})`;
-    ctx.beginPath(); ctx.arc(d.x, d.y, 2.4, 0, Math.PI * 2); ctx.fill();
-  }
-}
-
-function drawPlayers(S, prevS, a, time, debug) {
-  const offsideSet = Array.isArray(S.offsideFlags) ? new Set(S.offsideFlags) : null;
-  const afkSlots = new Set((net.roomState?.clients || [])
-    .filter((client) => client.afk && client.team !== null && client.slot !== null)
-    .map((client) => `${client.team}:${client.slot}`));
-  for (let idx = 0; idx < S.players.length; idx++) {
-    const p = S.players[idx];
-    const prevP = prevS?.players?.[idx];
-    const canInterp = prevP && prevP.id === p.id && Math.hypot(p.x - prevP.x, p.y - prevP.y) < 120;
-    const x = canInterp ? lerp(prevP.x, p.x, a) : p.x;
-    const y = canInterp ? lerp(prevP.y, p.y, a) : p.y;
-    const R = CFG.PLAYER_R;
-    const isMe = p.clientId !== null && p.clientId === net.clientId;
-    const isRemoteHuman = p.clientId !== null && p.clientId !== net.clientId;
-    const isAfkAi = afkSlots.has(`${p.team}:${p.slot}`);
-
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
-    ctx.beginPath(); ctx.ellipse(x + 2.5, y + 4, R, R * 0.72, 0, 0, Math.PI * 2); ctx.fill();
-
-    if (isMe) {
-      const pulse = 0.65 + Math.sin(time * 4.5) * 0.2;
-      ctx.strokeStyle = `rgba(255,255,255,${pulse})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(x, y, R + 5.5, 0, Math.PI * 2); ctx.stroke();
-    } else if (isRemoteHuman) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.arc(x, y, R + 4.8, 0, Math.PI * 2); ctx.stroke();
-    }
-
-    if (S.controllerId === p.id) {
-      ctx.strokeStyle = 'rgba(250,204,21,0.85)';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(x, y, R + 2.5, 0, Math.PI * 2); ctx.stroke();
-    }
-    if (p.lungeKind) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - p.vx * 0.08, y - p.vy * 0.08); ctx.stroke();
-      ctx.lineCap = 'butt';
-    }
-
-    ctx.globalAlpha = p.stun > 0 ? 0.55 : 1;
-    const baseCol = playerColor(S, p);
-    ctx.fillStyle = baseCol;
-    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
-
-    const sheen = ctx.createRadialGradient(x - R * 0.3, y - R * 0.3, 1, x, y, R);
-    sheen.addColorStop(0, 'rgba(255,255,255,0.24)');
-    sheen.addColorStop(1, 'rgba(0,0,0,0.22)');
-    ctx.fillStyle = sheen;
-    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
-
-    ctx.strokeStyle = 'rgba(15,23,42,0.7)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
-    ctx.arc(x + Math.cos(p.dir) * (R + 1.5), y + Math.sin(p.dir) * (R + 1.5), 2.3, 0, Math.PI * 2);
+    ctx.arc(sp.x, sp.y, Math.max(1.6, 2.3 * sp.s), 0, Math.PI * 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
 
-    ctx.fillStyle = isLightColor(baseCol) ? '#0f172a' : '#f8fafc';
-    ctx.font = 'bold 10.5px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(p.number), x, y + 0.5);
-    ctx.globalAlpha = 1;
+// ---------- 3D Goalposts, Crossbar & Reactive Net Mesh ----------
+function pushGoalDrawables(queue) {
+  const halfW = CFG.GOAL_HALF;
+  const depth = CFG.GOAL_DEPTH;
+  const h = GOAL_H;
+  const netStroke = 'rgba(244, 247, 251, 0.24)';
 
-    if (isMe) {
-      ctx.fillStyle = 'rgba(15,23,42,0.78)';
-      roundRectPath(x - 21, y - R - 26, 42, 13, 4);
-      ctx.fill();
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '600 9px Inter, system-ui, sans-serif';
-      ctx.fillText(p.role, x, y - R - 19);
+  for (let idx = 0; idx < 2; idx++) {
+    const gx = idx === 0 ? CFG.FX0 : CFG.FX1;
+    const out = idx === 0 ? -1 : 1;
+    const bx = gx + out * depth;
+    const n = netState[idx];
 
-      ctx.fillStyle = 'rgba(15,23,42,0.7)';
-      roundRectPath(x - 16, y + R + 6, 32, 4, 2);
-      ctx.fill();
-      ctx.fillStyle = p.exhausted ? '#ef4444' : '#10b981';
-      const sw = 32 * (p.stamina / CFG.STAMINA_MAX);
-      if (sw > 0.5) { roundRectPath(x - 16, y + R + 6, sw, 4, 2); ctx.fill(); }
+    const netVert = (x, y, z) => {
+      if (n.amp <= 0.002) return { x, y, z };
+      const dy = y - n.hitY;
+      const dz = z - n.hitZ;
+      const distFactor = Math.exp(-(dy * dy) / (2 * 28 * 28) - (dz * dz) / (2 * 18 * 18));
+      const wave = (0.45 + 0.55 * Math.sin(n.t * 16)) * n.amp * distFactor;
+      const edgeTaper = clamp(1 - Math.abs(y - CY) / halfW, 0, 1) * clamp(z / 8, 0, 1);
+      return {
+        x: x + out * wave * 12 * edgeTaper,
+        y: y + n.vy * wave * 6 * edgeTaper,
+        z: z - wave * 3.5 * edgeTaper,
+      };
+    };
 
-      if (p.charging) {
-        ctx.fillStyle = 'rgba(15,23,42,0.8)';
-        roundRectPath(x - 18, y - R - 11, 36, 5, 2.5);
-        ctx.fill();
-        ctx.fillStyle = p.charging === 'pass' ? '#f8fafc' : '#f59e0b';
-        const cw = 36 * p.charge;
-        if (cw > 0.5) { roundRectPath(x - 18, y - R - 11, cw, 5, 2.5); ctx.fill(); }
-      }
-    } else if (isRemoteHuman) {
-      ctx.fillStyle = 'rgba(15,23,42,0.72)';
-      roundRectPath(x - 18, y - R - 20, 36, 11, 3.5);
-      ctx.fill();
-      ctx.fillStyle = '#7dd3fc';
-      ctx.font = '600 8.5px Inter, system-ui, sans-serif';
-      ctx.fillText(p.role, x, y - R - 14.2);
+    // Back net panel (4 x 10 grid for localized wave & sag)
+    const backCenter = project(bx, CY, h * 0.5);
+    if (backCenter) {
+      queue.push({
+        zc: backCenter.zc,
+        draw: () => {
+          const rows = 5, cols = 10;
+          const grid = [];
+          for (let r = 0; r <= rows; r++) {
+            const z = (r / rows) * h;
+            const rowPts = [];
+            for (let c = 0; c <= cols; c++) {
+              const y = lerp(CY - halfW, CY + halfW, c / cols);
+              rowPts.push(netVert(bx, y, z));
+            }
+            grid.push(rowPts);
+          }
+          // Subtle shadow fill behind back net
+          poly3([grid[0][0], grid[0][cols], grid[rows][cols], grid[rows][0]], 'rgba(8, 13, 22, 0.28)');
+          for (let r = 0; r <= rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              line3(grid[r][c], grid[r][c + 1], netStroke, 1);
+            }
+          }
+          for (let c = 0; c <= cols; c++) {
+            for (let r = 0; r < rows; r++) {
+              line3(grid[r][c], grid[r + 1][c], netStroke, 1);
+            }
+          }
+        },
+      });
     }
 
-    if (isAfkAi) {
-      ctx.fillStyle = 'rgba(124, 45, 18, 0.92)';
-      roundRectPath(x - 43, y - R - 33, 86, 13, 4);
-      ctx.fill();
-      ctx.fillStyle = '#ffedd5';
-      ctx.font = '700 8px Inter, system-ui, sans-serif';
-      ctx.fillText('AFK-AI playing', x, y - R - 26.5);
+    // Side net panels (top & bottom Y sides)
+    for (const s of [-1, 1]) {
+      const sy = CY + s * halfW;
+      const sideC = project((gx + bx) * 0.5, sy, h * 0.5);
+      if (sideC) {
+        queue.push({
+          zc: sideC.zc,
+          draw: () => {
+            poly3([
+              { x: gx, y: sy, z: 0 },
+              { x: bx, y: sy, z: 0 },
+              { x: bx, y: sy, z: h },
+              { x: gx, y: sy, z: h },
+            ], 'rgba(10, 15, 24, 0.2)');
+            for (let r = 0; r <= 5; r++) {
+              const z = (r / 5) * h;
+              line3({ x: gx, y: sy, z }, netVert(bx, sy, z), netStroke, 1);
+            }
+            for (let c = 0; c <= 4; c++) {
+              const x = lerp(gx, bx, c / 4);
+              line3({ x, y: sy, z: 0 }, { x, y: sy, z: h }, netStroke, 1);
+            }
+            // Side depth rails (top & ground)
+            line3({ x: gx, y: sy, z: h }, { x: bx, y: sy, z: h }, 'rgba(226, 232, 240, 0.72)', Math.max(1.5, 2.4 * sideC.s), 'round');
+            line3({ x: gx, y: sy, z: 0.4 }, { x: bx, y: sy, z: 0.4 }, 'rgba(203, 213, 225, 0.65)', Math.max(1.5, 2.1 * sideC.s), 'round');
+          },
+        });
+      }
     }
 
-    if (debug) {
-      ctx.fillStyle = '#fef08a';
-      ctx.font = '9px monospace';
-      ctx.fillText(p.state, x, y - R - (isMe ? 34 : 10));
-      if (offsideSet && offsideSet.has(p.id)) { ctx.fillStyle = '#facc15'; ctx.fillText('OFF', x, y + R + 18); }
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(p.anchor.x, p.anchor.y); ctx.stroke();
-      ctx.strokeRect(p.anchor.x - 3, p.anchor.y - 3, 6, 6);
-      ctx.strokeStyle = '#f472b6';
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + p.vx * 0.2, y + p.vy * 0.2); ctx.stroke();
-      if (!isMe) {
-        ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x - 12, y + R + 4, 24, 3);
-        ctx.fillStyle = '#10b981'; ctx.fillRect(x - 12, y + R + 4, 24 * (p.stamina / CFG.STAMINA_MAX), 3);
+    // Top net roof panel
+    const topC = project((gx + bx) * 0.5, CY, h);
+    if (topC) {
+      queue.push({
+        zc: topC.zc,
+        draw: () => {
+          for (let c = 0; c <= 10; c++) {
+            const y = lerp(CY - halfW, CY + halfW, c / 10);
+            line3({ x: gx, y, z: h }, netVert(bx, y, h), netStroke, 1);
+          }
+          for (let r = 1; r <= 3; r++) {
+            const x = lerp(gx, bx, r / 3);
+            line3({ x, y: CY - halfW, z: h }, { x, y: CY + halfW, z: h }, netStroke, 1);
+          }
+          // Back crossbar rail
+          line3({ x: bx, y: CY - halfW, z: h }, { x: bx, y: CY + halfW, z: h }, 'rgba(226, 232, 240, 0.55)', Math.max(1.2, 2 * topC.s));
+        },
+      });
+    }
+
+    // Front Goalposts & Crossbar
+    const postR = CFG.POST_R * 0.85;
+    for (const s of [-1, 1]) {
+      const py = CY + s * halfW;
+      const pMid = project(gx, py, h * 0.5);
+      if (pMid) {
+        queue.push({
+          zc: pMid.zc,
+          draw: () => {
+            capsule3({ x: gx, y: py, z: 0 }, { x: gx, y: py, z: h }, postR * 2, '#e2e8f0');
+            capsule3({ x: gx - out * 0.7, y: py, z: 1 }, { x: gx - out * 0.7, y: py, z: h - 1 }, postR * 0.9, '#ffffff');
+          },
+        });
       }
+    }
+    const barMid = project(gx, CY, h);
+    if (barMid) {
+      queue.push({
+        zc: barMid.zc,
+        draw: () => {
+          capsule3({ x: gx, y: CY - halfW, z: h }, { x: gx, y: CY + halfW, z: h }, postR * 2, '#f8fafc');
+        },
+      });
     }
   }
 }
 
-function drawBall(S, prevS, a) {
+// ---------- Articulated 3D Player Skeleton & Rig ----------
+function buildPlayerRig(S, p, px, py, anim, time) {
+  const dir = p.dir || 0;
+  const fx = Math.cos(dir), fy = Math.sin(dir);
+  const rx = -fy, ry = fx; // lateral right vector
+
+  const run = anim.runBlend;
+  const q = anim.stridePhase;
+  const dive = anim.diveBlend;
+  const tackle = anim.tackleBlend;
+
+  // Kick wind-up & follow-through
+  const chargingVal = p.charging ? clamp(p.charge || 0.1, 0.1, 1) : 0;
+  const kickWave = anim.kickTimer > 0 ? Math.sin((1 - anim.kickTimer / 0.34) * Math.PI) : 0;
+  const kickSwing = clamp(kickWave * anim.kickStrength, 0, 1);
+
+  // Two-bone leg stride helper in (fwd, side, up) local coords
+  const Lt = 7.8, Ls = 7.8;
+  const hipBaseZ = 15.8 - run * 0.9 * Math.abs(Math.cos(q)) - tackle * 11.0;
+
+  const legKinematics = (phase, sideSign, isRightLeg) => {
+    // Idle stance
+    let fwd = isRightLeg ? -0.6 : 0.6;
+    let footZ = 1.2;
+    let kneeFwd = 1.4;
+    let kneeZ = hipBaseZ * 0.52;
+
+    // Running stride cycle
+    if (run > 0.02) {
+      const s = Math.sin(phase);
+      const c = Math.cos(phase);
+      const runFwd = s * 7.6 * run;
+      const lift = Math.max(0, c) * 4.4 * run;
+      fwd = lerp(fwd, runFwd, run);
+      footZ = lerp(footZ, 1.2 + lift, run);
+      kneeFwd = lerp(kneeFwd, runFwd * 0.58 + (c > 0 ? 3.2 * c * run : 0.8 * run), run);
+      kneeZ = lerp(kneeZ, hipBaseZ * 0.52 + lift * 0.55, run);
+    }
+
+    // Wind-up or kick follow-through (right leg strikes, left leg plants)
+    if (chargingVal > 0.02 || kickSwing > 0.02) {
+      const act = Math.max(chargingVal, kickSwing);
+      if (!isRightLeg) {
+        fwd = lerp(fwd, 1.8, act);
+        footZ = lerp(footZ, 1.2, act);
+        kneeFwd = lerp(kneeFwd, 2.4, act);
+      } else {
+        const strikeFwd = kickSwing > 0.02 ? lerp(-6.5, 10.5, kickSwing) : -7.5 * chargingVal;
+        const strikeZ = kickSwing > 0.02 ? lerp(2.0, 8.2, kickSwing) : 4.2 * chargingVal + 1.2;
+        fwd = lerp(fwd, strikeFwd, act);
+        footZ = lerp(footZ, strikeZ, act);
+        kneeFwd = lerp(kneeFwd, strikeFwd * 0.52 + 2.2, act);
+        kneeZ = lerp(kneeZ, hipBaseZ * 0.54 + strikeZ * 0.35, act);
+      }
+    }
+
+    // Slide tackle pose
+    if (tackle > 0.02) {
+      if (isRightLeg) {
+        fwd = lerp(fwd, 15.2, tackle);
+        footZ = lerp(footZ, 2.8, tackle);
+        kneeFwd = lerp(kneeFwd, 7.8, tackle);
+        kneeZ = lerp(kneeZ, 3.6, tackle);
+      } else {
+        fwd = lerp(fwd, -3.5, tackle);
+        footZ = lerp(footZ, 1.4, tackle);
+        kneeFwd = lerp(kneeFwd, 1.8, tackle);
+        kneeZ = lerp(kneeZ, 4.5, tackle);
+      }
+    }
+
+    const side = sideSign * 2.55;
+    return {
+      hip: { fwd: 0, side, up: hipBaseZ },
+      knee: { fwd: kneeFwd, side: side * 1.04, up: kneeZ },
+      foot: { fwd, side: side * 1.05, up: footZ },
+    };
+  };
+
+  const legL = legKinematics(q, -1, false);
+  const legR = legKinematics(q + Math.PI, 1, true);
+
+  // Torso lean & upper body
+  const leanFwd = (run * 2.8 + chargingVal * 1.8 + kickSwing * 1.6) * (1 - tackle) - tackle * 6.8;
+  const idleBob = Math.sin(time * 3.2 + p.slot) * 0.25 * (1 - run);
+  const waistZ = hipBaseZ + 2.2;
+  const shZ = hipBaseZ + 11.4 - tackle * 2.5 + idleBob;
+  const headZ = shZ + 4.9;
+
+  // Arms swing opposite to legs, extend on GK dive
+  const armSwing = Math.sin(q) * run * 5.8;
+  const armReach = chargingVal * 3.2 + kickSwing * 4.5;
+  const isGK = p.role === 'GK';
+
+  let elL = { fwd: leanFwd * 0.6 + armSwing + armReach, side: -4.8, up: shZ - 4.4 };
+  let hndL = { fwd: leanFwd * 0.7 + armSwing * 1.45 + armReach * 1.3, side: -5.2, up: shZ - 8.2 };
+  let elR = { fwd: leanFwd * 0.6 - armSwing - armReach * 0.7, side: 4.8, up: shZ - 4.4 };
+  let hndR = { fwd: leanFwd * 0.7 - armSwing * 1.45 - armReach * 0.9, side: 5.2, up: shZ - 8.2 };
+
+  if (isGK && dive < 0.2 && run < 0.25) {
+    // Keeper ready stance: hands up & wide
+    elL = { fwd: 2.2, side: -5.6, up: shZ - 2.2 };
+    hndL = { fwd: 4.5, side: -6.4, up: shZ + 0.6 };
+    elR = { fwd: 2.2, side: 5.6, up: shZ - 2.2 };
+    hndR = { fwd: 4.5, side: 6.4, up: shZ + 0.6 };
+  }
+  if (tackle > 0.02) {
+    elL = { fwd: lerp(elL.fwd, -6.5, tackle), side: -5.4, up: lerp(elL.up, 4.5, tackle) };
+    hndL = { fwd: lerp(hndL.fwd, -9.2, tackle), side: -6.2, up: lerp(hndL.up, 1.4, tackle) };
+    elR = { fwd: lerp(elR.fwd, 1.2, tackle), side: 5.2, up: lerp(elR.up, 8.2, tackle) };
+    hndR = { fwd: lerp(hndR.fwd, 4.5, tackle), side: 5.8, up: lerp(hndR.up, 9.5, tackle) };
+  }
+
+  // Keeper horizontal/diagonal dive rotation around forward axis
+  const diveAirZ = dive > 0.01 ? 8.5 * Math.sin(clamp(dive, 0, 1) * Math.PI * 0.65) : 0;
+  const rollAng = dive * anim.diveDirSign * 1.22;
+  const cr = Math.cos(rollAng), sr = Math.sin(rollAng);
+
+  if (dive > 0.02) {
+    // Extend keeper arms overhead along dive reach
+    elL = { fwd: lerp(elL.fwd, 1.8, dive), side: lerp(elL.side, -3.8, dive), up: lerp(elL.up, shZ + 4.8, dive) };
+    hndL = { fwd: lerp(hndL.fwd, 2.8, dive), side: lerp(hndL.side, -4.4, dive), up: lerp(hndL.up, shZ + 10.6, dive) };
+    elR = { fwd: lerp(elR.fwd, 1.8, dive), side: lerp(elR.side, 3.8, dive), up: lerp(elR.up, shZ + 4.8, dive) };
+    hndR = { fwd: lerp(hndR.fwd, 2.8, dive), side: lerp(hndR.side, 4.4, dive), up: lerp(hndR.up, shZ + 10.6, dive) };
+  }
+
+  // Transform local (fwd, side, up) -> world 3D (x, y, z) applying keeper roll around center of mass
+  const pivotZ = 14.5;
+  const toWorld = (loc) => {
+    let s = loc.side;
+    let u = loc.up;
+    if (dive > 0.005) {
+      const du = u - pivotZ;
+      const rs = s * cr + du * sr;
+      const ru = -s * sr + du * cr;
+      s = rs;
+      u = Math.max(1.2, pivotZ + ru + diveAirZ);
+    }
+    return {
+      x: px + loc.fwd * fx + s * rx,
+      y: py + loc.fwd * fy + s * ry,
+      z: Math.max(0.8, u),
+    };
+  };
+
+  return {
+    airborne: clamp(dive * 0.9 + tackle * 0.35, 0, 1),
+    fwdX: fx,
+    fwdY: fy,
+    hipL: toWorld(legL.hip),
+    kneeL: toWorld(legL.knee),
+    footL: toWorld(legL.foot),
+    hipR: toWorld(legR.hip),
+    kneeR: toWorld(legR.knee),
+    footR: toWorld(legR.foot),
+    waistL: toWorld({ fwd: leanFwd * 0.35, side: -2.85, up: waistZ }),
+    waistR: toWorld({ fwd: leanFwd * 0.35, side: 2.85, up: waistZ }),
+    shL: toWorld({ fwd: leanFwd * 0.9, side: -4.2, up: shZ }),
+    shR: toWorld({ fwd: leanFwd * 0.9, side: 4.2, up: shZ }),
+    chest: toWorld({ fwd: leanFwd, side: 0, up: shZ + 0.6 }),
+    pelvis: toWorld({ fwd: 0, side: 0, up: hipBaseZ }),
+    head: toWorld({ fwd: leanFwd * 1.15, side: 0, up: headZ }),
+    elL: toWorld(elL),
+    hndL: toWorld(hndL),
+    elR: toWorld(elR),
+    hndR: toWorld(hndR),
+  };
+}
+
+function pushPlayerDrawables(queue, tagQueue, S, p, px, py, anim, time, isMe, isRemoteHuman, isAfkAi, debug, offsideSet) {
+  const rig = buildPlayerRig(S, p, px, py, anim, time);
+  const centerProj = project(rig.chest.x, rig.chest.y, rig.chest.z);
+  if (!centerProj) return;
+
+  const baseCol = playerColor(S, p);
+  const kitLight = shadeHex(baseCol, 0.22);
+  const kitDark = shadeHex(baseCol, -0.26);
+  const kitTrim = shadeHex(baseCol, -0.4);
+  const shortsCol = isLightColor(baseCol) ? '#1e293b' : '#0f1c2e';
+  const shortsDark = '#09111d';
+  const isGK = p.role === 'GK';
+  const sockCol = isGK ? '#e2e8f0' : '#f8fafc';
+  const skinCol = '#dbb696';
+  const alpha = p.stun > 0 ? 0.62 : 1;
+
+  // Grounded contact shadow ellipse (wider/softer when airborne/diving)
+  const shRadius = 7.4 + rig.airborne * 4.2;
+  const shAlpha = (0.34 - rig.airborne * 0.14).toFixed(2);
+  groundEllipse3(px + 1.4, py + 1.6, shRadius, shRadius * 0.85, `rgba(0,0,0,${shAlpha})`);
+
+  // Ground rings on turf (local player, remote human, possession)
+  if (isMe) {
+    const pulse = 0.68 + Math.sin(time * 4.5) * 0.22;
+    groundRing3(px, py, CFG.PLAYER_R + 5.8, `rgba(255, 255, 255, ${pulse})`, 2.2, 28);
+    // Subtle directional facing tick
+    const dirX = px + Math.cos(p.dir) * (CFG.PLAYER_R + 8.5);
+    const dirY = py + Math.sin(p.dir) * (CFG.PLAYER_R + 8.5);
+    groundDisc3(dirX, dirY, 2.0, `rgba(255, 255, 255, ${pulse})`);
+  } else if (isRemoteHuman) {
+    groundRing3(px, py, CFG.PLAYER_R + 5.0, 'rgba(56, 189, 248, 0.72)', 1.8, 24);
+  }
+  if (S.controllerId === p.id) {
+    groundRing3(px, py, CFG.PLAYER_R + 3.0, 'rgba(250, 204, 21, 0.9)', 2.1, 24);
+  }
+
+  // Push articulated player rig into Painter's queue with limb-level camera depth sorting
+  queue.push({
+    zc: centerProj.zc,
+    draw: () => {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      const ptDepth = (pt) => {
+        const dx = pt.x - cam3d.effPos.x;
+        const dy = pt.y - cam3d.effPos.y;
+        const dz = pt.z - cam3d.effPos.z;
+        return dx * cam3d.F.x + dy * cam3d.F.y + dz * cam3d.F.z;
+      };
+
+      const parts = [];
+
+      // Legs (left & right)
+      for (const leg of [
+        { hip: rig.hipL, knee: rig.kneeL, foot: rig.footL },
+        { hip: rig.hipR, knee: rig.kneeR, foot: rig.footR },
+      ]) {
+        const zLeg = ptDepth(leg.foot) * 0.45 + ptDepth(leg.knee) * 0.55;
+        parts.push({
+          zc: zLeg,
+          draw: () => {
+            capsule3(leg.hip, leg.knee, 2.75, shortsCol);
+            capsule3(leg.knee, leg.foot, 1.95, sockCol);
+            const bootTip = {
+              x: leg.foot.x + rig.fwdX * 2.6,
+              y: leg.foot.y + rig.fwdY * 2.6,
+              z: Math.max(0.8, leg.foot.z - 0.5),
+            };
+            capsule3(leg.foot, bootTip, 1.85, '#09111b');
+          },
+        });
+      }
+
+      // Arms (left & right)
+      for (const arm of [
+        { sh: rig.shL, el: rig.elL, hnd: rig.hndL },
+        { sh: rig.shR, el: rig.elR, hnd: rig.hndR },
+      ]) {
+        const zArm = ptDepth(arm.el) * 0.5 + ptDepth(arm.hnd) * 0.5;
+        parts.push({
+          zc: zArm,
+          draw: () => {
+            capsule3(arm.sh, arm.el, 2.05, kitDark);
+            capsule3(arm.el, arm.hnd, 1.6, isGK ? kitDark : skinCol);
+            if (isGK) {
+              disc3(arm.hnd, 1.65, '#f8fafc', '#0f172a', 1);
+            } else {
+              disc3(arm.hnd, 1.05, skinCol);
+            }
+          },
+        });
+      }
+
+      // Torso, shorts, collar, neck, head & shirt number
+      parts.push({
+        zc: centerProj.zc,
+        draw: () => {
+          // Shorts
+          polyShaded3([rig.waistL, rig.waistR, rig.hipR, rig.hipL], shortsCol, shortsDark);
+          // Tapered kit jersey
+          polyShaded3([rig.shL, rig.shR, rig.waistR, rig.waistL], kitLight, kitDark);
+          // Collar trim
+          const collarL = {
+            x: lerp(rig.shL.x, rig.chest.x, 0.55),
+            y: lerp(rig.shL.y, rig.chest.y, 0.55),
+            z: rig.chest.z - 0.6,
+          };
+          const collarR = {
+            x: lerp(rig.shR.x, rig.chest.x, 0.55),
+            y: lerp(rig.shR.y, rig.chest.y, 0.55),
+            z: rig.chest.z - 0.6,
+          };
+          capsule3(collarL, collarR, 1.4, kitTrim);
+          // Neck & Head
+          capsule3(rig.chest, rig.head, 1.6, skinCol);
+          const hp = disc3(rig.head, 2.75, skinCol, 'rgba(15,23,42,0.5)', 1);
+          if (hp) {
+            const hr = Math.max(1.2, 2.75 * hp.s);
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(hp.x, hp.y - hr * 0.25, hr * 0.92, Math.PI * 1.05, Math.PI * 1.95);
+            ctx.fill();
+          }
+
+          // Shirt number centered on torso
+          const midTorso = project(
+            lerp(rig.pelvis.x, rig.chest.x, 0.58),
+            lerp(rig.pelvis.y, rig.chest.y, 0.58),
+            lerp(rig.pelvis.z, rig.chest.z, 0.58)
+          );
+          if (midTorso) {
+            const fontSize = Math.max(7.5, Math.min(18, 6.4 * midTorso.s));
+            ctx.font = `800 ${fontSize.toFixed(1)}px Inter, system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = Math.max(1.5, fontSize * 0.2);
+            ctx.strokeStyle = isLightColor(baseCol) ? 'rgba(248,250,252,0.75)' : 'rgba(15,23,42,0.8)';
+            ctx.strokeText(String(p.number), midTorso.x, midTorso.y);
+            ctx.fillStyle = isLightColor(baseCol) ? '#0f172a' : '#f8fafc';
+            ctx.fillText(String(p.number), midTorso.x, midTorso.y);
+          }
+        },
+      });
+
+      parts.sort((aPart, bPart) => bPart.zc - aPart.zc);
+      for (let i = 0; i < parts.length; i++) {
+        parts[i].draw();
+      }
+      ctx.restore();
+    },
+  });
+
+  // Floating tags/bars anchored strictly above head & below contact shadow (never collide with limbs)
+  const headTop = project(rig.head.x, rig.head.y, rig.head.z + 4.8);
+  const footGround = project(px, py, 0);
+  if (headTop && footGround) {
+    tagQueue.push({
+      zc: centerProj.zc,
+      draw: () => {
+        const sc = clamp(headTop.s * 0.9, 0.75, 1.35);
+        const topX = headTop.x;
+        let topY = headTop.y - 8 * sc;
+        const botX = footGround.x;
+        const botY = footGround.y + 11 * sc;
+
+        // Charge bar above head (local player or anyone charging)
+        if (p.charging) {
+          const bw = 38 * sc, bh = 5 * sc;
+          ctx.fillStyle = 'rgba(10, 15, 24, 0.85)';
+          roundRectPath(topX - bw / 2, topY - bh, bw, bh, 2.5);
+          ctx.fill();
+          ctx.fillStyle = p.charging === 'pass' ? '#f8fafc' : '#f59e0b';
+          const cw = bw * clamp(p.charge || 0, 0.05, 1);
+          roundRectPath(topX - bw / 2, topY - bh, cw, bh, 2.5);
+          ctx.fill();
+          topY -= (bh + 4 * sc);
+        }
+
+        // Role badge above head for local & remote human players
+        if (isMe) {
+          const bw = 40 * sc, bh = 13 * sc;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+          roundRectPath(topX - bw / 2, topY - bh, bw, bh, 4);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = `700 ${Math.round(9 * sc)}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(p.role, topX, topY - bh * 0.5);
+          topY -= (bh + 3 * sc);
+        } else if (isRemoteHuman) {
+          const bw = 34 * sc, bh = 11 * sc;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+          roundRectPath(topX - bw / 2, topY - bh, bw, bh, 3.5);
+          ctx.fill();
+          ctx.fillStyle = '#7dd3fc';
+          ctx.font = `600 ${Math.round(8.5 * sc)}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(p.role, topX, topY - bh * 0.5);
+          topY -= (bh + 3 * sc);
+        }
+
+        if (isAfkAi) {
+          const bw = 82 * sc, bh = 13 * sc;
+          ctx.fillStyle = 'rgba(124, 45, 18, 0.92)';
+          roundRectPath(topX - bw / 2, topY - bh, bw, bh, 4);
+          ctx.fill();
+          ctx.fillStyle = '#ffedd5';
+          ctx.font = `700 ${Math.round(8 * sc)}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('AFK-AI playing', topX, topY - bh * 0.5);
+          topY -= (bh + 3 * sc);
+        }
+
+        // Stamina bar cleanly below contact shadow ellipse
+        if (isMe) {
+          const swMax = 34 * sc, sh = 4.2 * sc;
+          ctx.fillStyle = 'rgba(10, 15, 24, 0.78)';
+          roundRectPath(botX - swMax / 2, botY, swMax, sh, 2);
+          ctx.fill();
+          ctx.fillStyle = p.exhausted ? '#ef4444' : '#10b981';
+          const sw = swMax * clamp(p.stamina / CFG.STAMINA_MAX, 0, 1);
+          if (sw > 0.5) {
+            roundRectPath(botX - swMax / 2, botY, sw, sh, 2);
+            ctx.fill();
+          }
+        }
+
+        if (debug) {
+          ctx.fillStyle = '#fef08a';
+          ctx.font = '10px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(p.state, topX, topY - 8);
+          if (offsideSet && offsideSet.has(p.id)) {
+            ctx.fillStyle = '#facc15';
+            ctx.fillText('OFF', botX, botY + 12);
+          }
+          line3({ x: px, y: py, z: 0.3 }, { x: p.anchor.x, y: p.anchor.y, z: 0.3 }, 'rgba(255,255,255,0.35)', 1);
+          line3({ x: px, y: py, z: 10 }, { x: px + p.vx * 0.2, y: py + p.vy * 0.2, z: 10 }, '#f472b6', 1.5);
+          if (!isMe) {
+            ctx.fillStyle = 'rgba(0,0,0,0.55)';
+            ctx.fillRect(botX - 12, botY, 24, 3);
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(botX - 12, botY, 24 * clamp(p.stamina / CFG.STAMINA_MAX, 0, 1), 3);
+          }
+        }
+      },
+    });
+  }
+}
+
+// ---------- Ball & Particles ----------
+function pushBallDrawable(queue, S, prevS, a) {
   const b = S.ball;
   const prevB = prevS?.ball;
   const canInterp = prevB && Math.hypot(b.x - prevB.x, b.y - prevB.y) < 160;
   const x = canInterp ? lerp(prevB.x, b.x, a) : b.x;
   const y = canInterp ? lerp(prevB.y, b.y, a) : b.y;
+  const z = ballVis.z;
 
-  ctx.fillStyle = 'rgba(0,0,0,0.38)';
-  ctx.beginPath(); ctx.ellipse(x + 2, y + 3.2, CFG.BALL_R, CFG.BALL_R * 0.78, 0, 0, Math.PI * 2); ctx.fill();
+  // Ground shadow on turf (scales & softens with visual height)
+  const heightLift = Math.max(0, z - CFG.BALL_R);
+  const shScale = 1 + heightLift * 0.035;
+  const shAlpha = clamp(0.38 - heightLift * 0.008, 0.14, 0.38);
+  groundEllipse3(x + 1.2, y + 1.4, CFG.BALL_R * shScale, CFG.BALL_R * shScale * 0.82, `rgba(0,0,0,${shAlpha.toFixed(2)})`);
 
-  ctx.fillStyle = '#e2e8f0';
-  ctx.beginPath(); ctx.arc(x, y, CFG.BALL_R, 0, Math.PI * 2); ctx.fill();
+  // Trail nodes in 3D queue
+  for (let i = 0; i < ballVis.trail.length; i++) {
+    const tr = ballVis.trail[i];
+    const tp = project(tr.x, tr.y, tr.z);
+    if (!tp) continue;
+    const ratio = (i + 1) / ballVis.trail.length;
+    const rPx = Math.max(1.2, CFG.BALL_R * tp.s * 0.68 * ratio);
+    const col = Math.abs(b.spin || 0) > 0.2 ? 'rgba(251, 191, 36,' : 'rgba(248, 250, 252,';
+    queue.push({
+      zc: tp.zc + 0.5,
+      draw: () => {
+        ctx.fillStyle = `${col}${(ratio * 0.32).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, rPx, 0, Math.PI * 2);
+        ctx.fill();
+      },
+    });
+  }
 
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(x - 1.5, y - 1.5, CFG.BALL_R * 0.55, 0, Math.PI * 2); ctx.fill();
+  const p = project(x, y, z);
+  if (!p) return;
+  queue.push({
+    zc: p.zc,
+    draw: () => {
+      const r = Math.max(2.6, CFG.BALL_R * p.s);
+      const grad = ctx.createRadialGradient(p.x - r * 0.32, p.y - r * 0.36, r * 0.12, p.x, p.y, r);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.7, '#e2e8f0');
+      grad.addColorStop(1, '#94a3b8');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
 
-  ctx.fillStyle = 'rgba(15,23,42,0.72)';
-  ctx.beginPath(); ctx.arc(x + 1, y - 0.5, CFG.BALL_R * 0.34, 0, Math.PI * 2); ctx.fill();
+      // Rotating pentagon/seam motif driven by ball speed & spin
+      const ang = ballVis.rot;
+      const ox = Math.cos(ang) * r * 0.32;
+      const oy = Math.sin(ang) * r * 0.32;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.beginPath();
+      ctx.arc(p.x + ox, p.y + oy, r * 0.3, 0, Math.PI * 2);
+      ctx.fill();
 
-  ctx.strokeStyle = 'rgba(15,23,42,0.85)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(x, y, CFG.BALL_R, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.lineWidth = Math.max(1, r * 0.16);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    },
+  });
 }
 
+function pushParticleDrawables(queue) {
+  for (let i = 0; i < fxParticles.length; i++) {
+    const pt = fxParticles[i];
+    const sp = project(pt.x, pt.y, pt.z);
+    if (!sp) continue;
+    const alpha = clamp(1 - pt.life / pt.maxLife, 0, 1);
+    const rPx = Math.max(1.2, pt.r * sp.s * (0.7 + 0.5 * (pt.life / pt.maxLife)));
+    const col = pt.kind === 'turf'
+      ? `rgba(46, 139, 87, ${(alpha * 0.75).toFixed(2)})`
+      : pt.kind === 'spark'
+        ? `rgba(253, 224, 71, ${(alpha * 0.92).toFixed(2)})`
+        : `rgba(226, 232, 240, ${(alpha * 0.55).toFixed(2)})`;
+    queue.push({
+      zc: sp.zc,
+      draw: () => {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+        ctx.fill();
+      },
+    });
+  }
+}
+
+function drawVignette() {
+  const W = cam3d.w, H = cam3d.h;
+  const g = ctx.createRadialGradient(W * 0.5, H * 0.52, Math.min(W, H) * 0.34, W * 0.5, H * 0.52, Math.max(W, H) * 0.78);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(5, 8, 14, 0.54)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// ---------- Crisp Screen-Space HUD & Reticle ----------
 function drawHUD(S, debug) {
   const bx = CX - 190, by = 10, bw = 380, bh = 36;
   ctx.fillStyle = 'rgba(13, 19, 30, 0.9)';
@@ -1199,6 +2628,30 @@ function drawHUD(S, debug) {
   ctx.font = '700 13px Inter, system-ui, sans-serif';
   ctx.fillText(`${fmtClock(total)}  ${S.half === 1 ? '1H' : '2H'}`, bx + 326, by + bh / 2 + 0.5);
 
+  // Camera & Auto-Dip toggle pills (top-left, clear of scoreboard & top-right #hudActions)
+  const camRect = { x: 16, y: 12, w: 126, h: 28 };
+  const dipRect = { x: 148, y: 12, w: 108, h: 28 };
+  cam3d.hudCamRect = camRect;
+  cam3d.hudDipRect = dipRect;
+
+  ctx.fillStyle = 'rgba(13, 19, 30, 0.84)';
+  roundRectPath(camRect.x, camRect.y, camRect.w, camRect.h, 7);
+  ctx.fill();
+  ctx.strokeStyle = cam3d.mode === 'chase' ? 'rgba(56, 189, 248, 0.65)' : 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = cam3d.mode === 'chase' ? '#7dd3fc' : '#e2e8f0';
+  ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+  ctx.fillText(`CAM: ${cam3d.mode === 'chase' ? 'CHASE' : 'TACTICAL'} [V]`, camRect.x + camRect.w / 2, camRect.y + camRect.h / 2 + 0.5);
+
+  ctx.fillStyle = 'rgba(13, 19, 30, 0.84)';
+  roundRectPath(dipRect.x, dipRect.y, dipRect.w, dipRect.h, 7);
+  ctx.fill();
+  ctx.strokeStyle = cam3d.autoDip ? 'rgba(16, 185, 129, 0.55)' : 'rgba(255,255,255,0.14)';
+  ctx.stroke();
+  ctx.fillStyle = cam3d.autoDip ? '#6ee7b7' : '#94a3b8';
+  ctx.fillText(`DIP: ${cam3d.autoDip ? 'ON' : 'OFF'} [N]`, dipRect.x + dipRect.w / 2, dipRect.y + dipRect.h / 2 + 0.5);
+
   if (S.messageTimer > 0 && S.message) {
     ctx.globalAlpha = Math.min(1, S.messageTimer * 2);
     ctx.fillStyle = 'rgba(13, 19, 30, 0.9)';
@@ -1214,10 +2667,10 @@ function drawHUD(S, debug) {
   }
 
   ctx.font = '500 11.5px Inter, system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.88)';
   const fh = FORMATIONS[S.opts.formations[0]].name, fa = FORMATIONS[S.opts.formations[1]].name;
   const playersInRoom = net.roomState ? net.roomState.clients.length : 1;
-  const suffix = touchInput.active ? '' : '   ·   Esc menu · B debug';
+  const suffix = touchInput.active ? '' : '   ·   V cam · Esc menu · B debug';
   ctx.fillText(
     `${S.teamNames[0]} (${fh})  vs  ${S.teamNames[1]} (${fa})   ·   Offside ${S.opts.offside ? 'ON' : 'OFF'}   ·   Fouls ${S.opts.fouls ? 'ON' : 'OFF'}   ·   Room ${net.roomId} (${playersInRoom})${suffix}`,
     CX, CFG.FY1 + 36,
@@ -1247,39 +2700,75 @@ function drawHUD(S, debug) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#fef08a';
     ctx.font = '11px monospace';
-    ctx.fillText(`phase:${S.phase}  tick:${S.tick}  ctrl:${S.controllerId || '-'}  last:${S.lastTouchId || '-'}`, 10, 22);
+    ctx.fillText(`phase:${S.phase}  tick:${S.tick}  ctrl:${S.controllerId || '-'}  cam:${cam3d.mode} dip:${cam3d.dip.toFixed(2)}`, 16, 54);
   }
 }
-
 
 function drawReticle(S) {
   const me = myPlayer(S);
   if (!me) return;
+  const dpr = view.dpr || 1;
   if (touchInput.active) {
     const ang = computeLocalAim(me);
-    const ax = me.x + Math.cos(ang) * 34;
-    const ay = me.y + Math.sin(ang) * 34;
-    ctx.strokeStyle = me.charging ? 'rgba(251, 191, 36, 0.9)' : 'rgba(255, 255, 255, 0.55)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(ax, ay, 4.5, 0, Math.PI * 2); ctx.stroke();
+    const p = project(me.x + Math.cos(ang) * 34, me.y + Math.sin(ang) * 34, 1.5);
+    if (!p) return;
+    ctx.strokeStyle = me.charging ? 'rgba(251, 191, 36, 0.92)' : 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1.8 * dpr;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6 * dpr, 0, Math.PI * 2);
+    ctx.stroke();
     return;
   }
+
+  // Ground target ring on projected turf + crisp un-skewed screen-space reticle
   const m = input.mouse;
-  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(m.x, m.y, 7, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.beginPath(); ctx.arc(m.x, m.y, 1.8, 0, Math.PI * 2); ctx.fill();
+  if (m.x >= CFG.FX0 - 40 && m.x <= CFG.FX1 + 40 && m.y >= CFG.FY0 - 40 && m.y <= CFG.FY1 + 40) {
+    groundRing3(m.x, m.y, 5.5, me.charging ? 'rgba(251, 191, 36, 0.48)' : 'rgba(255, 255, 255, 0.28)', 1.5, 18);
+  }
+
+  if (!input.screenMouse) return;
+  const local = clientToLocalPoint(input.screenMouse.x, input.screenMouse.y);
+  const rx = local.x * dpr;
+  const ry = local.y * dpr;
+  const rad = 8 * dpr;
+  ctx.save();
+  ctx.strokeStyle = me.charging ? 'rgba(251, 191, 36, 0.92)' : 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 1.6 * dpr;
+  ctx.beginPath();
+  ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(rx - rad - 4 * dpr, ry); ctx.lineTo(rx - rad + 2.5 * dpr, ry);
+  ctx.moveTo(rx + rad - 2.5 * dpr, ry); ctx.lineTo(rx + rad + 4 * dpr, ry);
+  ctx.moveTo(rx, ry - rad - 4 * dpr); ctx.lineTo(rx, ry - rad + 2.5 * dpr);
+  ctx.moveTo(rx, ry + rad - 2.5 * dpr); ctx.lineTo(rx, ry + rad + 4 * dpr);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(rx, ry, 1.8 * dpr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function render(S, prevS, a, debug) {
+  ensurePitchCache();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#0a0f16';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const { z, tx, ty } = getWorldTransform();
-  ctx.setTransform(z, 0, 0, z, tx, ty);
-  drawPitch();
+  // Apply subtle impact camera shake in basis for this frame
+  if (cam3d.shake > 0.005) {
+    const mag = cam3d.shake * 5.5;
+    setCameraBasis({
+      x: (Math.random() - 0.5) * mag,
+      y: (Math.random() - 0.5) * mag,
+      z: (Math.random() - 0.5) * mag * 0.65,
+    });
+  } else {
+    setCameraBasis();
+  }
+
+  // Layer 0: Night stadium sky, stands, floodlights & 3D turf surface
+  drawStadiumBackdrop();
+  drawPitchSurface3D();
   if (!S) return;
 
   const time = performance.now() / 1000;
@@ -1294,11 +2783,50 @@ function render(S, prevS, a, debug) {
       drawTrajectory(S, kickState, computeLocalAim(me));
     }
   }
-  drawPlayers(S, prevS, a, time, debug);
-  drawBall(S, prevS, a);
+
+  // Layer 1: Collect all 3D world drawables (ad-boards, goals/net, players, ball, particles)
+  const queue = [];
+  const tagQueue = [];
+  const offsideSet = Array.isArray(S.offsideFlags) ? new Set(S.offsideFlags) : null;
+  const afkSlots = new Set((net.roomState?.clients || [])
+    .filter((client) => client.afk && client.team !== null && client.slot !== null)
+    .map((client) => `${client.team}:${client.slot}`));
+
+  pushAdBoardDrawables(queue, S);
+  pushGoalDrawables(queue);
+
+  for (let idx = 0; idx < S.players.length; idx++) {
+    const p = S.players[idx];
+    const prevP = prevS?.players?.[idx];
+    const canInterp = prevP && prevP.id === p.id && Math.hypot(p.x - prevP.x, p.y - prevP.y) < 120;
+    const x = canInterp ? lerp(prevP.x, p.x, a) : p.x;
+    const y = canInterp ? lerp(prevP.y, p.y, a) : p.y;
+    const isMe = p.clientId !== null && p.clientId === net.clientId;
+    const isRemoteHuman = p.clientId !== null && p.clientId !== net.clientId;
+    const isAfkAi = afkSlots.has(`${p.team}:${p.slot}`);
+    const anim = getAnimState(p);
+    pushPlayerDrawables(queue, tagQueue, S, p, x, y, anim, time, isMe, isRemoteHuman, isAfkAi, debug, offsideSet);
+  }
+
+  pushBallDrawable(queue, S, prevS, a);
+  pushParticleDrawables(queue);
+
+  // Camera-space Painter's algorithm sort (farthest zc first -> nearest zc last)
+  queue.sort((u, v) => v.zc - u.zc);
+  for (let i = 0; i < queue.length; i++) {
+    queue[i].draw();
+  }
+
+  // Floating player badges & stamina/charge bars (depth-sorted cleanly above limbs)
+  tagQueue.sort((u, v) => v.zc - u.zc);
+  for (let i = 0; i < tagQueue.length; i++) {
+    tagQueue[i].draw();
+  }
+
+  // Layer 2: Edge vignette + crisp screen-space reticle & HUD
+  drawVignette();
   drawReticle(S);
 
-  // Draw HUD in screen space so it stays fixed on screen
   ctx.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
   drawHUD(S, debug);
 }
@@ -1638,6 +3166,8 @@ $('optAutoLandscape').addEventListener('change', (e) => {
 
 $('resetSettingsBtn').addEventListener('click', () => {
   settings = { ...DEFAULT_SETTINGS };
+  cam3d.mode = settings.cameraMode;
+  cam3d.autoDip = !!settings.autoDip;
   saveSettings();
   applyControlStyles();
   resize();
@@ -1813,6 +3343,8 @@ window.addEventListener('keydown', (e) => {
   if (app.mode !== 'play') return;
   if (e.code === 'Escape') { setPaused(!app.paused); return; }
   if (e.code === 'KeyB') { app.debug = !app.debug; return; }
+  if (e.code === 'KeyV' && !e.repeat) { toggleCameraMode(); markActivity(); return; }
+  if (e.code === 'KeyN' && !e.repeat) { toggleAutoDip(); markActivity(); return; }
   if (app.paused) return;
   markActivity();
   if (e.code === 'KeyE' && !e.repeat && (settings.controlMode !== 'mouse' || touchInput.active)) input.tackleQueued = true;
@@ -2059,6 +3591,7 @@ function connectRoom(roomId) {
         break;
       case 'state':
         if (msg.snapshot) applySnapshot(msg.snapshot);
+        if (msg.events) handleSimEvents(msg.events);
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
@@ -2121,6 +3654,7 @@ function frame(now) {
 
   const preloaderEl = $('preloader');
   if (!preloaderEl || preloaderEl.classList.contains('hidden')) {
+    if (!app.paused) updateVisualEffects(S, net.prevSnap, a, dt);
     updateCamera(S, net.prevSnap, a, dt);
     render(S, net.prevSnap, a, app.debug);
   }
@@ -2695,6 +4229,7 @@ function connectRoomWithIntent(roomId, intent = 'join') {
         break;
       case 'state':
         if (msg.snapshot) applySnapshot(msg.snapshot);
+        if (msg.events) handleSimEvents(msg.events);
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
