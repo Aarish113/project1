@@ -247,6 +247,7 @@ export function createMatch(opts = {}) {
     messageTimer: 0,
     kickoffTeam: 0,
     tickCount: 0,
+    penalty: null,
     events: [],
   };
 
@@ -463,14 +464,81 @@ function checkOut(S) {
 
 function awardFoul(S, fouler, victim) {
   const team = victim.team;
-  emitEvent(S, 'foul', { foulerId: fouler.id, victimId: victim.id, team });
-  if (inOwnBox(S, fouler.team, victim)) {
+  const inBox = inOwnBox(S, fouler.team, victim);
+  emitEvent(S, 'foul', { foulerId: fouler.id, victimId: victim.id, team, penalty: inBox });
+  if (inBox) {
     const x = progressToX(S, fouler.team, CFG.PEN_SPOT / FW);
     setRestart(S, 'penalty', team, x, CY, `PENALTY! — ${S.teamNames[team]}`);
+    const keeper = S.players.find((p) => p.team === fouler.team && p.role === 'GK') || null;
+    // The fouled player takes the penalty. The defending team's keeper is in goal.
+    if (S.restart) S.restart.taker = victim;
+    S.penalty = {
+      id: `pen-${S.tickCount}-${team}`,
+      status: 'pending',
+      team,
+      defendingTeam: fouler.team,
+      x,
+      y: CY,
+      foulerId: fouler.id,
+      victimId: victim.id,
+      shooterId: victim.id,
+      keeperId: keeper ? keeper.id : null,
+      takerId: victim.id,
+    };
+    emitEvent(S, 'penalty_awarded', { ...S.penalty });
   } else {
     const pos = clampField(victim);
     setRestart(S, 'freekick', team, pos.x, pos.y, `FOUL! Free kick — ${S.teamNames[team]}`);
   }
+}
+
+// Resolve a pending penalty kick with the overlay outcome and hand control back to play.
+export function resolvePenalty(S, outcome) {
+  const pen = S && S.penalty;
+  if (!pen || pen.status !== 'pending') return false;
+  const result = outcome === 'goal' ? 'goal' : outcome === 'saved' ? 'saved' : outcome === 'miss' ? 'miss' : null;
+  if (!result) return false;
+
+  const team = pen.team;
+  const defTeam = pen.defendingTeam !== undefined ? pen.defendingTeam : 1 - team;
+  const shooter = S.players.find((p) => p.id === pen.shooterId) || S.players.find((p) => p.id === pen.victimId) || null;
+  const keeper = S.players.find((p) => p.id === pen.keeperId) || null;
+  const baseEvent = {
+    outcome: result,
+    team,
+    penaltyId: pen.id,
+    shooterId: shooter ? shooter.id : null,
+    keeperId: keeper ? keeper.id : null,
+    foulerId: pen.foulerId,
+    victimId: pen.victimId,
+  };
+
+  S.penalty = null;
+  clearCharges(S);
+
+  if (result === 'goal') {
+    if (shooter) S.lastTouch = shooter;
+    S.score[team]++;
+    S.phase = 'goal';
+    S.phaseTimer = 0;
+    S.restart = null;
+    S.kickoffTeam = defTeam;
+    S.controller = null;
+    S.offsideFlags.clear();
+    S.ball.vx = S.ball.vy = S.ball.spin = 0;
+    const who = shooter ? `#${shooter.number} ${shooter.role}` : '';
+    showMessage(S, `GOAL! ${S.teamNames[team]} — ${who}`, CFG.GOAL_PAUSE);
+    emitEvent(S, 'penalty_result', { ...baseEvent, score: [...S.score] });
+    emitEvent(S, 'goal', { team, scorerId: shooter ? shooter.id : null, score: [...S.score], penalty: true });
+  } else {
+    const x = S.attackDir[defTeam] === 1 ? CFG.FX0 + CFG.AREA_DEPTH : CFG.FX1 - CFG.AREA_DEPTH;
+    const msg = result === 'saved'
+      ? `PENALTY SAVED — ${S.teamNames[defTeam]}`
+      : `PENALTY MISSED — ${S.teamNames[defTeam]}`;
+    setRestart(S, 'goalkick', defTeam, x, CY, msg);
+    emitEvent(S, 'penalty_result', { ...baseEvent, score: [...S.score] });
+  }
+  return true;
 }
 
 // ---------- Kicking ----------
@@ -493,6 +561,7 @@ function doKick(S, p, ang, speed, spin) {
   if (S.phase === 'restart') {
     if (!S.restart || S.restart.taker !== p) return false;
     restartType = S.restart.type;
+    if (restartType === 'penalty' && S.penalty && S.penalty.status === 'pending') return false;
     if (restartType === 'throwin') { speed = Math.min(speed, CFG.THROW_MAX); spin = 0; }
   } else if (S.phase !== 'play' || !canKick(S, p)) {
     return false;
@@ -1089,7 +1158,11 @@ function botTakeRestart(S, p) {
   p.moveX = 0; p.moveY = 0; p.sprint = false; p.state = 'restart';
   const R = S.restart;
   if (!R || S.phaseTimer < CFG.RESTART_DELAY || p.thinkTimer > 0) return;
-  if (R.type === 'penalty') { botShoot(S, p); return; }
+  if (R.type === 'penalty') {
+    if (S.penalty && S.penalty.status === 'pending') return;
+    botShoot(S, p);
+    return;
+  }
   const pass = R.type === 'kickoff'
     ? nearestMatePass(S, p)
     : (bestPass(S, p, R.type === 'throwin' ? 380 : 600) || nearestMatePass(S, p));
@@ -1271,6 +1344,19 @@ export function serializeState(S) {
       takerId: S.restart.taker ? S.restart.taker.id : null,
       x: r2(S.restart.x),
       y: r2(S.restart.y),
+    } : null,
+    penalty: S.penalty ? {
+      id: S.penalty.id,
+      status: S.penalty.status,
+      team: S.penalty.team,
+      defendingTeam: S.penalty.defendingTeam,
+      x: r2(S.penalty.x),
+      y: r2(S.penalty.y),
+      foulerId: S.penalty.foulerId,
+      victimId: S.penalty.victimId,
+      shooterId: S.penalty.shooterId,
+      keeperId: S.penalty.keeperId,
+      takerId: S.penalty.takerId,
     } : null,
     controllerId: S.controller ? S.controller.id : null,
     lastTouchId: S.lastTouch ? S.lastTouch.id : null,
