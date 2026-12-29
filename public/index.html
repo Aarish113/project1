@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#0a0f16" />
   <title>5v5 Football</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="penalty.css" />
 </head>
 <body>
   <div id="app-shell">
@@ -513,6 +514,13 @@
       </div>
     </div>
 
+    <!-- Penalty dip-to-black transition layer -->
+    <div id="penaltyFade" aria-hidden="true"><span class="pen-fade-title" id="penaltyFadeTitle">PENALTY</span></div>
+
+    <!-- Penalty shootout overlay (scoped module) -->
+    <div id="penaltyOverlay" class="pen-hidden" aria-hidden="true"></div>
+
+  <script src="penalty.js"></script>
   <script src="client.js"></script>
 </body>
 </html>
