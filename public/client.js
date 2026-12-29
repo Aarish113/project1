@@ -4243,7 +4243,7 @@ function generateRoomCode() {
 }
 
 function hideAllFlowScreens() {
-  ['tutorial', 'modeScreen', 'roomScreen', 'customizerScreen', 'quickJoinScreen', 'lineupScreen', 'menu', 'fulltime'].forEach((id) => {
+  ['tutorial', 'modeScreen', 'singleplayerScreen', 'practiceScreen', 'roomScreen', 'customizerScreen', 'quickJoinScreen', 'lineupScreen', 'menu', 'fulltime'].forEach((id) => {
     $(id)?.classList.add('hidden');
   });
 }
@@ -4528,14 +4528,103 @@ $('modeMultiplayerBtn')?.addEventListener('click', () => {
 });
 
 $('modeSingleplayerBtn')?.addEventListener('click', () => {
+  fadeTransitionOverlay($('modeScreen'), $('singleplayerScreen'));
+});
+
+$('backToModesFromSpBtn')?.addEventListener('click', () => {
+  fadeTransitionOverlay($('singleplayerScreen'), $('modeScreen'));
+});
+
+$('spMatchBtn')?.addEventListener('click', () => {
   const soloRoom = generateRoomCode();
   flowState.isNewRoom = true;
   flowState.roomName = soloRoom;
   flowState.maxHumans = 1;
   connectRoomWithIntent(soloRoom, 'create');
   renderCustomizerUI();
-  fadeTransitionOverlay($('modeScreen'), $('customizerScreen'));
+  fadeTransitionOverlay($('singleplayerScreen'), $('customizerScreen'));
 });
+
+$('spPracticeBtn')?.addEventListener('click', () => {
+  fadeTransitionOverlay($('singleplayerScreen'), $('practiceScreen'));
+});
+
+$('backToSpFromPracticeBtn')?.addEventListener('click', () => {
+  fadeTransitionOverlay($('practiceScreen'), $('singleplayerScreen'));
+});
+
+const practicePenaltyCard = $('practicePenaltyBtn');
+if (practicePenaltyCard) {
+  const openPracticePenalty = () => {
+    if (practicePenaltyCard.classList.contains('is-launching')) return;
+    practicePenaltyCard.classList.remove('is-active');
+    practicePenaltyCard.classList.add('is-launching');
+    const fade = document.getElementById('penaltyFade');
+    const fadeTitle = document.getElementById('penaltyFadeTitle');
+    if (fadeTitle) fadeTitle.textContent = 'PENALTY SHOOTOUT';
+
+    setTimeout(() => {
+      if (fade) fade.classList.add('pen-fade-on');
+    }, 220);
+
+    setTimeout(() => {
+      practicePenaltyCard.classList.remove('is-launching');
+      if (typeof window.openPenalty === 'function') {
+        $('practiceScreen')?.classList.add('hidden');
+        window.openPenalty({
+          mode: 'practice',
+          difficulty: 'medium',
+          onExit: () => {
+            fadeTransitionOverlay(null, $('practiceScreen'));
+          },
+        });
+      }
+      if (fade) setTimeout(() => fade.classList.remove('pen-fade-on'), 120);
+    }, 580);
+  };
+
+  practicePenaltyCard.addEventListener('click', openPracticePenalty);
+  practicePenaltyCard.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openPracticePenalty();
+    }
+  });
+  practicePenaltyCard.addEventListener('pointerdown', () => {
+    practicePenaltyCard.classList.add('is-active');
+  });
+  practicePenaltyCard.addEventListener('pointerleave', () => {
+    practicePenaltyCard.classList.remove('is-active');
+  });
+  practicePenaltyCard.addEventListener('blur', () => {
+    practicePenaltyCard.classList.remove('is-active');
+  });
+
+  const previewImg = practicePenaltyCard.querySelector('.pen-mode-preview');
+  const fallbackCanvas = practicePenaltyCard.querySelector('.pen-mode-fallback');
+  if (previewImg && fallbackCanvas) {
+    previewImg.addEventListener('error', () => {
+      practicePenaltyCard.classList.add('is-fallback');
+      const fctx = fallbackCanvas.getContext('2d');
+      if (!fctx) return;
+      const w = fallbackCanvas.width;
+      const h = fallbackCanvas.height;
+      const grad = fctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#0c1f17');
+      grad.addColorStop(0.25, '#134e31');
+      grad.addColorStop(1, '#1b6b43');
+      fctx.fillStyle = grad;
+      fctx.fillRect(0, 0, w, h);
+      fctx.strokeStyle = 'rgba(255,255,255,0.75)';
+      fctx.lineWidth = 3;
+      fctx.strokeRect(w * 0.31, h * 0.24, w * 0.38, h * 0.34);
+      fctx.beginPath();
+      fctx.arc(w * 0.5, h * 0.78, 7, 0, Math.PI * 2);
+      fctx.fillStyle = '#f8fafc';
+      fctx.fill();
+    });
+  }
+}
 
 $('backToModesFromRoomBtn')?.addEventListener('click', () => {
   fadeTransitionOverlay($('roomScreen'), $('modeScreen'));
