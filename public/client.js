@@ -350,6 +350,8 @@ function screenDeltaToLocal(dx, dy) {
   };
 }
 
+let pitchCache = null;
+
 function resize() {
   view.isMobile = detectMobileDevice();
   touchInput.active = isTouchControlsEnabled();
@@ -824,8 +826,6 @@ function roundRectPath(x, y, w, h, r) {
   ctx.closePath();
 }
 
-let pitchCache = null;
-
 function ensurePitchCache() {
   if (pitchCache) return pitchCache;
   const c = document.createElement('canvas');
@@ -950,6 +950,7 @@ function playerColor(S, p) {
 const localCharge = { type: null, startedAt: 0 };
 
 function getLocalKickState(me) {
+  const k = input.keys;
   const passHeld = !!((settings.controlMode !== 'mouse' || touchInput.active ? k.Space : false) || touchInput.passDown || input.mousePassDown);
   const shotHeld = !!(input.mouseDown || touchInput.shootDown);
   const now = performance.now();
