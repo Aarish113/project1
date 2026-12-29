@@ -1,0 +1,328 @@
+/* =====================================================================
+   Penalty shootout overlay — fully scoped under #penaltyOverlay (.pen-*)
+   Does not touch the base 5v5 stylesheet or its selectors.
+   HUD and buttons copy the 5v5 match look: dark glass bars, white striker
+   text, green clock pill, white primary buttons.
+   ===================================================================== */
+#penaltyOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  background: #09090b;
+  color: #f1f5f9;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#penaltyOverlay.pen-hidden { display: none !important; }
+#penaltyOverlay * { box-sizing: border-box; margin: 0; padding: 0; }
+
+#penaltyOverlay .pen-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+#penaltyOverlay .pen-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+/* ---------- Top HUD (same layout family as the 5v5 match HUD) ---------- */
+#penaltyOverlay .pen-hud {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(380px, calc(100% - 24px));
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+#penaltyOverlay .pen-hud > * { pointer-events: auto; }
+
+/* Match scoreboard bar: colour strip + club name + score pill + club name
+   + colour strip + green clock pill, same as the in-match scoreboard. */
+#penaltyOverlay .pen-gamebar {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  background: rgba(13, 19, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+}
+#penaltyOverlay .pen-team-strip {
+  flex: 0 0 4px;
+  width: 4px;
+  height: 26px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: #3b82f6;
+}
+#penaltyOverlay .pen-team-name {
+  flex: 1.05;
+  min-width: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+#penaltyOverlay .pen-score-pill {
+  flex: 0 0 62px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  font-size: 17px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+#penaltyOverlay .pen-clock-pill {
+  flex: 0 0 96px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  background: #10b981;
+  border-radius: 6px;
+  color: #052e1e;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* Sub bar: striker vs keeper, streak and shot marks */
+#penaltyOverlay .pen-subbar {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 10px;
+  background: rgba(13, 19, 30, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+}
+#penaltyOverlay .pen-matchup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+#penaltyOverlay .pen-kit-dot {
+  width: 4px;
+  height: 12px;
+  border-radius: 1px;
+  display: inline-block;
+}
+#penaltyOverlay .pen-vs { color: #94a3b8; font-weight: 700; }
+#penaltyOverlay .pen-stat {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+#penaltyOverlay .pen-stat b {
+  margin-left: 4px;
+  color: #f8fafc;
+  font-weight: 800;
+}
+#penaltyOverlay .pen-shot-dots { display: flex; gap: 4px; align-items: center; }
+#penaltyOverlay .pen-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+#penaltyOverlay .pen-dot.pen-goal { background: #10b981; }
+#penaltyOverlay .pen-dot.pen-miss { background: #ef4444; }
+
+/* Power bar: dark track and amber fill, same as the in-match charge bar */
+#penaltyOverlay .pen-power-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+#penaltyOverlay .pen-power-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+#penaltyOverlay .pen-power-bar {
+  flex: 1;
+  height: 8px;
+  background: rgba(10, 15, 24, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  overflow: hidden;
+}
+#penaltyOverlay .pen-power-fill {
+  height: 100%;
+  width: 0%;
+  background: #f59e0b;
+  transition: width 0.03s linear;
+}
+#penaltyOverlay .pen-power-value {
+  min-width: 34px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+/* Buttons: in-match HUD pill look (dark glass, sharp corners, caps label) */
+#penaltyOverlay .pen-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#penaltyOverlay .pen-btn {
+  min-height: 28px;
+  padding: 6px 12px;
+  background: rgba(13, 19, 30, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+#penaltyOverlay .pen-btn:hover {
+  background: rgba(24, 34, 52, 0.95);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+#penaltyOverlay .pen-btn:active { color: #ffffff; }
+#penaltyOverlay .pen-btn.pen-on {
+  border-color: rgba(16, 185, 129, 0.65);
+  color: #6ee7b7;
+}
+
+/* Bottom hint: same as the in-match restart prompt bar */
+#penaltyOverlay .pen-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 10;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: rgba(13, 19, 30, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+#penaltyOverlay .pen-hint strong { color: #ffffff; font-weight: 800; }
+
+/* Result banner: same dark glass message bar as the match messages */
+#penaltyOverlay .pen-banner {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%) scale(0.96);
+  z-index: 12;
+  min-width: 220px;
+  max-width: calc(100% - 32px);
+  padding: 12px 26px 14px;
+  background: rgba(13, 19, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  text-align: center;
+  pointer-events: none;
+  font-size: clamp(26px, 6vw, 44px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+#penaltyOverlay .pen-banner.pen-show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+/* GOAL text animation: pops in, overshoots, then settles */
+@keyframes pen-goal-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.4) rotate(-5deg); }
+  55% { opacity: 1; transform: translate(-50%, -50%) scale(1.16) rotate(2deg); }
+  78% { transform: translate(-50%, -50%) scale(0.96) rotate(-0.8deg); }
+  100% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0deg); }
+}
+#penaltyOverlay .pen-banner.pen-goal {
+  animation: pen-goal-pop 0.52s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.4), 0 12px 44px rgba(16, 185, 129, 0.3);
+  text-shadow: 0 0 26px rgba(16, 185, 129, 0.8);
+}
+#penaltyOverlay .pen-banner span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: #94a3b8;
+}
+
+@media (max-width: 460px) {
+  #penaltyOverlay .pen-team-name { font-size: 11px; }
+  #penaltyOverlay .pen-score-pill { flex-basis: 56px; font-size: 15px; }
+  #penaltyOverlay .pen-clock-pill { flex-basis: 84px; font-size: 12px; }
+  #penaltyOverlay .pen-hint { font-size: 10.5px; }
+}
+
+/* ---------- Dip-to-black transition before entering the shootout ---------- */
+#penaltyFade {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s ease;
+}
+#penaltyFade.pen-fade-on { opacity: 1; pointer-events: auto; }
+#penaltyFade .pen-fade-title {
+  color: #fff;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: clamp(28px, 6vw, 64px);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 0 16px;
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 0.35s ease 0.1s, transform 0.35s ease 0.1s;
+}
+#penaltyFade.pen-fade-on .pen-fade-title { opacity: 1; transform: scale(1); }
