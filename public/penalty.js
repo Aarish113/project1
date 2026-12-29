@@ -19,7 +19,7 @@
   root.innerHTML = `
     <div class="pen-stage" id="penStage">
       <div class="pen-hud">
-        <div class="pen-gamebar">
+        <div class="pen-gamebar" id="penGamebar">
           <span class="pen-team-strip" id="penHomeStrip"></span>
           <span class="pen-team-name" id="penHomeName">HOME</span>
           <span class="pen-score-pill" id="penScore">0 – 0</span>
@@ -28,10 +28,25 @@
           <span class="pen-clock-pill" id="penClock">PEN 0/0</span>
         </div>
 
+        <div class="pen-trainbar pen-hidden" id="penTrainbar">
+          <span class="pen-stat">GOALS<b id="penGoals">0</b></span>
+          <span class="pen-stat">SHOTS<b id="penShots">0</b></span>
+          <span class="pen-stat">ACC<b id="penAcc">0%</b></span>
+          <span class="pen-stat">STREAK<b id="penTrainStreak">0</b></span>
+          <span class="pen-stat">BEST<b id="penBest">0</b></span>
+        </div>
+
         <div class="pen-subbar">
           <span class="pen-matchup" id="penMatchup"></span>
-          <span class="pen-stat">STREAK<b id="penStreak">0</b></span>
+          <span class="pen-diff-label pen-hidden" id="penDiffLabel">KEEPER: MEDIUM (PRO)</span>
+          <span class="pen-stat" id="penMatchStreakWrap">STREAK<b id="penStreak">0</b></span>
           <div class="pen-shot-dots" id="penDots"></div>
+        </div>
+
+        <div class="pen-diff-row pen-hidden" id="penDiffRow">
+          <button class="pen-diff-btn" data-diff="easy" type="button">Easy</button>
+          <button class="pen-diff-btn pen-active" data-diff="medium" type="button">Medium</button>
+          <button class="pen-diff-btn" data-diff="hard" type="button">Hard</button>
         </div>
 
         <div class="pen-power-row">
@@ -43,6 +58,7 @@
         <div class="pen-controls">
           <button class="pen-btn" id="penAudioBtn" type="button">Sound: ON</button>
           <button class="pen-btn" id="penFsBtn" type="button">Fullscreen</button>
+          <button class="pen-btn pen-exit-btn pen-hidden" id="penExitBtn" type="button">Exit</button>
         </div>
       </div>
 
@@ -94,6 +110,18 @@
   const canvas = root.querySelector('#penCanvas');
   const ctx = canvas.getContext('2d');
   const el = {
+    gamebar: root.querySelector('#penGamebar'),
+    trainbar: root.querySelector('#penTrainbar'),
+    goals: root.querySelector('#penGoals'),
+    shots: root.querySelector('#penShots'),
+    acc: root.querySelector('#penAcc'),
+    trainStreak: root.querySelector('#penTrainStreak'),
+    best: root.querySelector('#penBest'),
+    diffLabel: root.querySelector('#penDiffLabel'),
+    diffRow: root.querySelector('#penDiffRow'),
+    diffBtns: root.querySelectorAll('.pen-diff-btn'),
+    matchStreakWrap: root.querySelector('#penMatchStreakWrap'),
+    exitBtn: root.querySelector('#penExitBtn'),
     matchup: root.querySelector('#penMatchup'),
     homeName: root.querySelector('#penHomeName'),
     awayName: root.querySelector('#penAwayName'),
@@ -111,10 +139,20 @@
     hint: root.querySelector('.pen-hint'),
   };
 
+  const DIFFICULTIES = {
+    easy: { label: 'EASY', guessRate: 0.48, reach: 0.78, diveSpeed: 0.72, eliteCurve: false },
+    medium: { label: 'MEDIUM (PRO)', guessRate: 0.72, reach: 1.0, diveSpeed: 1.0, eliteCurve: false },
+    hard: { label: 'HARD (ELITE)', guessRate: 0.88, reach: 1.15, diveSpeed: 1.28, eliteCurve: true },
+  };
+
   let W = 0, H = 0, DPR = 1;
   let active = false;
   let rafId = 0;
   let last = 0;
+  let practiceMode = false;
+  let selectedDifficulty = 'medium';
+  let bestStreak = 0;
+  let onExitCb = null;
   let onFinishCb = null;
   let onDipCb = null;
   let finishSent = false;
@@ -417,15 +455,26 @@
       rig.tz = lerp(b.z * 0.15, -0.4, goalU);
       rig.fov = lerp(50, 44, goalU);
     } else if (state.phase === 'result') {
-      const u = easeInOut(clamp(state.t / 0.7, 0, 1));
       const side = (state.shot && state.shot.side) || 1;
-      rig.px = lerp(6.2, 5.6, u) * side;
-      rig.py = 1.55;
-      rig.pz = 5.8;
-      rig.tx = state.result === 'goal' ? 0.2 * side : 0;
-      rig.ty = 1.15;
-      rig.tz = -0.4;
-      rig.fov = 44;
+      if (state.t < 0.85) {
+        const u = easeInOut(clamp(state.t / 0.7, 0, 1));
+        rig.px = lerp(6.2, 5.6, u) * side;
+        rig.py = 1.55;
+        rig.pz = 5.8;
+        rig.tx = state.result === 'goal' ? 0.2 * side : 0;
+        rig.ty = 1.15;
+        rig.tz = -0.4;
+        rig.fov = 44;
+      } else {
+        // Smoothly pull back to the initial wide penalty-spot camera
+        rig.px = -1.4 + sway;
+        rig.py = 4.8;
+        rig.pz = 28;
+        rig.tx = 0.1;
+        rig.ty = 1.05;
+        rig.tz = 0;
+        rig.fov = 26;
+      }
     }
 
     const k = 1 - Math.pow(0.0018, dt);
@@ -1130,9 +1179,20 @@
     const aim = autoPlay ? { x: state.aimX, y: state.aimY } : screenToGoal(pointer.x, pointer.y);
 
     const rnd = autoPlay ? ai.rng : Math.random;
+    const diffCfg = practiceMode ? (DIFFICULTIES[selectedDifficulty] || DIFFICULTIES.medium) : DIFFICULTIES.medium;
     const dir = aim.x >= 0 ? 1 : -1;
-    const guessSide = rnd() < 0.72 ? dir : -dir;
+    const guessSide = rnd() < diffCfg.guessRate ? dir : -dir;
     const keeperX = guessSide * randRange(0.45, 3.0, rnd);
+
+    let eliteSaveAllowed = true;
+    if (diffCfg.eliteCurve) {
+      const nx = Math.abs(aim.x) / GOAL.halfW;
+      const ny = Math.abs(aim.y - GOAL.h * 0.5) / (GOAL.h * 0.5);
+      const distNorm = clamp(Math.hypot(nx, ny) / Math.SQRT2, 0, 1);
+      // Smooth curve tapering from 95% near center to 80% toward corners
+      const saveProb = lerp(0.95, 0.80, distNorm);
+      eliteSaveAllowed = rnd() < saveProb;
+    }
 
     state.shot = {
       power,
@@ -1141,11 +1201,13 @@
       side: aim.x >= 0 ? 1 : -1,
       speed: lerp(17, 31, power / 100),
       curve: (aim.x - SPOT.x) * 0.12,
+      eliteSaveAllowed,
     };
 
     state.keeper.x = keeperX;
     state.keeper.dir = guessSide;
     state.keeper.dive = 0;
+    state.keeper.reach = diffCfg.reach;
     state.touched = false;
     state.touch = null;
 
@@ -1212,6 +1274,7 @@
       state.ball.z = -1.35;
       state.goals++;
       state.streak++;
+      if (state.streak > bestStreak) bestStreak = state.streak;
       state.history.push('goal');
       audio.goal();
       showBanner('GOAL', PALETTE.green, state.streak > 1 ? `STREAK ${state.streak}` : 'PERFECT STRIKE', true);
@@ -1280,11 +1343,53 @@
   function updateHUD() {
     if (el.score) el.score.textContent = `${matchScore[0]} \u2013 ${matchScore[1]}`;
     if (el.clock) el.clock.textContent = `PEN ${state.goals}/${state.shots}`;
-    el.streak.textContent = state.streak;
+    if (el.streak) el.streak.textContent = state.streak;
+    if (el.goals) el.goals.textContent = state.goals;
+    if (el.shots) el.shots.textContent = state.shots;
+    if (el.acc) {
+      const pct = state.shots > 0 ? Math.round((state.goals / state.shots) * 100) : 0;
+      el.acc.textContent = `${pct}%`;
+    }
+    if (el.trainStreak) el.trainStreak.textContent = state.streak;
+    if (el.best) el.best.textContent = bestStreak;
+    if (el.diffLabel) {
+      const cfg = DIFFICULTIES[selectedDifficulty] || DIFFICULTIES.medium;
+      el.diffLabel.textContent = `KEEPER: ${cfg.label}`;
+    }
+    if (el.diffBtns) {
+      el.diffBtns.forEach((btn) => {
+        btn.classList.toggle('pen-active', btn.dataset.diff === selectedDifficulty);
+      });
+    }
     el.dots.innerHTML = state.history
       .slice(-8)
       .map((r) => `<span class="pen-dot ${r === 'goal' ? 'pen-goal' : 'pen-miss'}"></span>`)
       .join('');
+  }
+
+  function resetForNextShot() {
+    state.result = null;
+    state.phase = 'aim';
+    state.t = 0;
+    state.playerZ = RUN_START;
+    state.playerX = RUN_START_X;
+    state.stride = 0;
+    state.kick = 0;
+    state.kicked = false;
+    state.power = 0;
+    state.charging = false;
+    state.aimX = 0;
+    state.aimY = 1.2;
+    state.aimVisible = true;
+    state.ball = { x: SPOT.x, y: SPOT.y, z: SPOT.z, vx: 0, vy: 0, vz: 0 };
+    state.shot = null;
+    state.keeper = { x: 0, dive: 0, dir: 1, reach: (DIFFICULTIES[selectedDifficulty] || DIFFICULTIES.medium).reach };
+    state.touched = false;
+    state.touch = null;
+    state.trail = [];
+    state.slowmo = 1;
+    state.bannerTimer = 0;
+    el.banner.classList.remove('pen-show', 'pen-goal');
   }
 
   function resetMatch() {
@@ -1384,13 +1489,14 @@
       state.trail.push({ x, y, z });
       if (state.trail.length > 14) state.trail.shift();
 
-      state.keeper.dive = clamp((u - 0.22) / 0.55, 0, 1);
+      const diffCfg = practiceMode ? (DIFFICULTIES[selectedDifficulty] || DIFFICULTIES.medium) : DIFFICULTIES.medium;
+      state.keeper.dive = clamp(((u - 0.22) / 0.55) * diffCfg.diveSpeed, 0, 1);
 
       if (!state.touched && prev.z > KEEPER_Z && z <= KEEPER_Z) {
         const k = (prev.z - KEEPER_Z) / Math.max(0.0001, prev.z - z);
         const bx = lerp(prev.x, x, k);
         const by = lerp(prev.y, y, k);
-        if (keeperTouches(state.keeper.dive, bx, by)) {
+        if (s.eliteSaveAllowed !== false && keeperTouches(state.keeper.dive, bx, by)) {
           state.touched = true;
           state.touch = { x: bx, y: by };
         }
@@ -1403,19 +1509,25 @@
 
     if (state.phase === 'result') {
       state.keeper.dive = Math.min(1, state.keeper.dive + dt * 6);
-      // Hold the result on screen, then dip to black and hand back to the match.
-      if (!state.dipping && state.t >= RESULT_WAIT) {
-        state.dipping = true;
-        state.dipT = 0;
-        const cb = onDipCb;
-        onDipCb = null;
-        if (cb) {
-          try { cb(state.result); } catch (err) { console.error(err); }
+      if (practiceMode) {
+        if (state.t >= 2.1) {
+          resetForNextShot();
         }
-      }
-      if (state.dipping) {
-        state.dipT += dt;
-        if (state.dipT >= DIP_MS / 1000) finishShot();
+      } else {
+        // Hold the result on screen, then dip to black and hand back to the match.
+        if (!state.dipping && state.t >= RESULT_WAIT) {
+          state.dipping = true;
+          state.dipT = 0;
+          const cb = onDipCb;
+          onDipCb = null;
+          if (cb) {
+            try { cb(state.result); } catch (err) { console.error(err); }
+          }
+        }
+        if (state.dipping) {
+          state.dipT += dt;
+          if (state.dipT >= DIP_MS / 1000) finishShot();
+        }
       }
     }
 
@@ -1536,11 +1648,45 @@
     el.audioBtn.classList.toggle('pen-on', audio.on);
     if (audio.on) audio.unlock();
   });
+  if (el.exitBtn) {
+    el.exitBtn.addEventListener('click', () => {
+      const cb = onExitCb;
+      closePenalty();
+      if (cb) {
+        try { cb(); } catch (err) { console.error(err); }
+      }
+    });
+  }
+  if (el.diffBtns) {
+    el.diffBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const d = btn.dataset.diff;
+        if (d && DIFFICULTIES[d]) {
+          selectedDifficulty = d;
+          updateHUD();
+        }
+      });
+    });
+  }
 
   /* ---------- Public API ---------- */
   function openPenalty(opts) {
     const options = opts && typeof opts === 'object' ? opts : {};
     if (active) closePenalty();
+
+    practiceMode = options.mode === 'practice' || (!!options.onExit && !options.onFinish && !options.foulContext);
+    if (options.difficulty && DIFFICULTIES[options.difficulty]) {
+      selectedDifficulty = options.difficulty;
+    }
+    onExitCb = typeof options.onExit === 'function' ? options.onExit : null;
+
+    if (el.gamebar) el.gamebar.classList.toggle('pen-hidden', practiceMode);
+    if (el.trainbar) el.trainbar.classList.toggle('pen-hidden', !practiceMode);
+    if (el.matchup) el.matchup.classList.toggle('pen-hidden', practiceMode);
+    if (el.matchStreakWrap) el.matchStreakWrap.classList.toggle('pen-hidden', practiceMode);
+    if (el.diffLabel) el.diffLabel.classList.toggle('pen-hidden', !practiceMode);
+    if (el.diffRow) el.diffRow.classList.toggle('pen-hidden', !practiceMode);
+    if (el.exitBtn) el.exitBtn.classList.toggle('pen-hidden', !practiceMode);
 
     const scoreSrc = Array.isArray(options.score) ? options.score : [0, 0];
     matchScore = [Number(scoreSrc[0]) || 0, Number(scoreSrc[1]) || 0];
