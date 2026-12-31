@@ -364,7 +364,7 @@
     </div>
 
     <!-- Pre-match menu -->
-    <div id="menu" class="overlay">
+    <div id="menu" class="overlay hidden">
       <div class="panel menu-panel">
         <div class="panel-head-row">
           <h1>5v5 Football · Match Setup</h1>
@@ -494,7 +494,7 @@
             </div>
             <small id="controlModeHelp" class="control-mode-help"></small>
           </div>
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <div class="setting-meta">
               <span class="setting-label">Controls Opacity</span>
               <span id="valOpacity" class="setting-val">45%</span>
@@ -502,7 +502,7 @@
             <input type="range" id="optOpacity" min="15" max="95" step="5" value="45" />
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <div class="setting-meta">
               <span class="setting-label">Joystick Size</span>
               <span id="valJoySize" class="setting-val">100%</span>
@@ -510,7 +510,7 @@
             <input type="range" id="optJoySize" min="70" max="150" step="5" value="100" />
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <div class="setting-meta">
               <span class="setting-label">Button Size</span>
               <span id="valBtnSize" class="setting-val">100%</span>
@@ -518,7 +518,7 @@
             <input type="range" id="optBtnSize" min="70" max="150" step="5" value="100" />
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <div class="setting-meta">
               <span class="setting-label">Edge Spacing</span>
               <span id="valMargin" class="setting-val">22px</span>
@@ -526,7 +526,7 @@
             <input type="range" id="optMargin" min="8" max="64" step="2" value="22" />
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <div class="setting-meta">
               <span class="setting-label">Joystick Deadzone</span>
               <span id="valDeadzone" class="setting-val">10%</span>
@@ -534,7 +534,7 @@
             <input type="range" id="optDeadzone" min="5" max="30" step="1" value="10" />
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <span class="setting-label">Touch Controls</span>
             <div id="optTouchMode" class="seg-group">
               <button type="button" class="seg-btn active" data-value="auto">Auto</button>
@@ -543,7 +543,7 @@
             </div>
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <span class="setting-label">Joystick Mode</span>
             <div id="optJoyMode" class="seg-group">
               <button type="button" class="seg-btn active" data-value="dynamic">Dynamic</button>
@@ -551,7 +551,7 @@
             </div>
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row mobile-control-setting">
             <span class="setting-label">Sprint Behavior</span>
             <div id="optSprintMode" class="seg-group">
               <button type="button" class="seg-btn active" data-value="hold">Hold</button>
@@ -560,7 +560,7 @@
           </div>
         </div>
 
-        <div class="rules-row settings-toggles">
+        <div class="rules-row settings-toggles mobile-control-setting">
           <label class="toggle-item" for="optExtraBtns">
             <span>Pass &amp; Tackle Buttons</span>
             <input type="checkbox" id="optExtraBtns" checked />
@@ -578,13 +578,17 @@
       </div>
     </div>
 
-    <!-- Full time -->
-    <div id="fulltime" class="overlay hidden">
-      <div class="panel glass-panel">
-        <h1>Full Time · Room Closed</h1>
-        <p id="ftScore" class="ft-score"></p>
-        <p class="flow-status">This room has been invalidated after full time to prevent match loops.</p>
-        <button id="againBtn" class="primary-btn">Create New Room</button>
+    <!-- Full time (full-screen celebratory layout, no container box) -->
+    <div id="fulltime" class="overlay fulltime-screen hidden">
+      <div class="ft-stage">
+        <span id="ftOutcomeTag" class="ft-outcome-tag">FULL TIME</span>
+        <h1 id="ftWinnerName" class="ft-winner-name">HOME</h1>
+        <div id="ftScore" class="ft-scoreline" aria-label="Final Score">
+          <span class="ft-team"><span id="ftHomeDot" class="ft-team-dot"></span><span id="ftHomeName">HOME</span></span>
+          <span id="ftScoreNums" class="ft-score-nums">0 – 0</span>
+          <span class="ft-team"><span id="ftAwayName">AWAY</span><span id="ftAwayDot" class="ft-team-dot"></span></span>
+        </div>
+        <button id="againBtn" class="primary-btn ft-continue-btn">Continue to Dashboard</button>
       </div>
     </div>
 

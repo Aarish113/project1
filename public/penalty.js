@@ -182,6 +182,7 @@
   }
   const randRange = (a, b, rnd) => a + rnd() * (b - a);
   const HINT_MANUAL = 'Aim tracker • Hold <strong>Left Click</strong> (or Space) to charge • Release to run &amp; strike';
+  const HINT_TOUCH = 'Drag to aim • Hold <strong>Touch</strong> to charge • Release to run &amp; strike';
   const HINT_AUTO = 'AI striker vs AI keeper • automatic penalty';
 
   /* ---------- Colour helpers (match the 5v5 client kit shading) ---------- */
@@ -273,7 +274,9 @@
     cam.F = { x: sy * cp, y: sp, z: cy * cp };
     cam.R = { x: -cy, y: 0, z: sy };
     cam.U = { x: -sp * sy, y: cp, z: -sp * cy };
-    cam.f = (H * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
+    const fByH = (H * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
+    const fByW = (W * 0.5) / Math.tan((42 * Math.PI) / 360);
+    cam.f = W < H ? Math.min(fByH, fByW) : fByH;
     cam.horizon = H * 0.5 + cam.f * Math.tan(pitch);
   }
 
@@ -391,9 +394,9 @@
   function resize() {
     if (!active) return;
     DPR = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = stage.getBoundingClientRect();
-    W = Math.max(1, Math.round(rect.width || root.clientWidth || window.innerWidth));
-    H = Math.max(1, Math.round(rect.height || root.clientHeight || window.innerHeight));
+    // Use clientWidth/clientHeight (untransformed layout box) so CSS-rotated mobile landscape is never stretched
+    W = Math.max(1, Math.round(stage.clientWidth || root.clientWidth || window.innerWidth));
+    H = Math.max(1, Math.round(stage.clientHeight || root.clientHeight || window.innerHeight));
     canvas.width = Math.floor(W * DPR);
     canvas.height = Math.floor(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -1581,6 +1584,11 @@
   /* ---------- Input ---------- */
   function pointerPos(e) {
     const r = canvas.getBoundingClientRect();
+    const shell = document.getElementById('app-shell');
+    const rotated90 = shell && shell.style.transform && shell.style.transform.includes('rotate(90deg)');
+    if (rotated90) {
+      return { x: e.clientY - r.top, y: r.right - e.clientX };
+    }
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
@@ -1695,7 +1703,8 @@
     autoPlay = !!options.autoPlay;
     const seedStr = String(options.seed !== undefined && options.seed !== null ? options.seed : (foulContext.id || 'penalty'));
     ai = { prepared: false, t: 0, targetPower: 70, rng: autoPlay ? mulberry32(hashSeed(seedStr)) : Math.random };
-    if (el.hint) el.hint.innerHTML = autoPlay ? HINT_AUTO : HINT_MANUAL;
+    const isMobileHint = document.body.classList.contains('is-mobile');
+    if (el.hint) el.hint.innerHTML = autoPlay ? HINT_AUTO : (isMobileHint ? HINT_TOUCH : HINT_MANUAL);
     theme = {
       shooter: buildKit(options.shooterTeam, '#2c7bf0', 9, 'ST', 'HOME'),
       keeper: buildKit(options.keeperTeam, '#f7d33a', 1, 'GK', 'AWAY'),

@@ -298,6 +298,30 @@
   #penaltyOverlay .pen-hint { font-size: 10.5px; }
 }
 
+body.is-mobile #penaltyOverlay .pen-hud,
+body.is-short #penaltyOverlay .pen-hud {
+  top: 6px;
+  gap: 4px;
+  width: min(440px, calc(100% - 16px));
+}
+body.is-mobile #penaltyOverlay .pen-trainbar,
+body.is-short #penaltyOverlay .pen-trainbar {
+  padding: 4px 10px;
+  gap: 8px;
+}
+body.is-mobile #penaltyOverlay .pen-subbar,
+body.is-short #penaltyOverlay .pen-subbar {
+  min-height: 24px;
+  padding: 3px 8px;
+  gap: 6px;
+}
+body.is-mobile #penaltyOverlay .pen-hint,
+body.is-short #penaltyOverlay .pen-hint {
+  bottom: 6px;
+  font-size: 10.5px;
+  padding: 4px 10px;
+}
+
 /* ---------- Dip-to-black transition before entering the shootout ---------- */
 #penaltyFade {
   position: fixed;
@@ -521,4 +545,31 @@
 .pen-mode-card.is-launching {
   animation: penHorizonFlash 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   pointer-events: none;
+}
+
+body.is-mobile .pen-mode-card,
+body.is-short .pen-mode-card {
+  height: 108px;
+}
+body.is-mobile.is-narrow .pen-mode-card {
+  height: 120px;
+}
+body.is-mobile .pen-mode-scrim,
+body.is-short .pen-mode-scrim {
+  opacity: 0.72;
+}
+body.is-mobile .pen-mode-content,
+body.is-short .pen-mode-content {
+  opacity: 1;
+  transform: translateY(0);
+  padding: 0 10px;
+  gap: 3px;
+}
+body.is-mobile .pen-mode-title,
+body.is-short .pen-mode-title {
+  font-size: 13px;
+}
+body.is-mobile .pen-mode-sub,
+body.is-short .pen-mode-sub {
+  font-size: 10px;
 }

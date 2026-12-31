@@ -109,6 +109,10 @@ const app = {
   penaltyResolvedId: null,
   penaltyPending: null,
   penaltyReturn: null,
+  halftimeFadeActive: false,
+  fulltimeFadeStarted: false,
+  fulltimeFadeAt: 0,
+  fulltimeFadePendingReveal: false,
 };
 
 const net = {
@@ -663,9 +667,10 @@ const touchInput = {
 };
 
 function isTouchControlsEnabled() {
+  if (!view.isMobile) return false;
   if (settings.touchMode === 'on') return true;
   if (settings.touchMode === 'off') return false;
-  return !!view.isMobile;
+  return true;
 }
 
 function clientToLocalPoint(clientX, clientY) {
@@ -693,7 +698,7 @@ let pitchCache = null;
 function resize() {
   view.isMobile = detectMobileDevice();
   touchInput.active = isTouchControlsEnabled();
-  document.body.classList.toggle('is-mobile', view.isMobile || settings.touchMode === 'on');
+  document.body.classList.toggle('is-mobile', !!view.isMobile);
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -1383,13 +1388,67 @@ function hidePenaltyFade() {
   fade.setAttribute('aria-hidden', 'true');
 }
 
-function resetPenaltyOverlay() {
+function showPhaseFade(label) {
+  const fade = penaltyFadeEl();
+  if (!fade) return;
+  const title = document.getElementById('penaltyFadeTitle');
+  if (title) title.textContent = label;
+  fade.setAttribute('aria-hidden', 'false');
+  fade.classList.add('pen-fade-on');
+}
+
+function resetPenaltyOverlay(keepPhaseFade = false) {
   app.penaltyActive = false;
   app.penaltyResolvedId = null;
   app.penaltyPending = null;
   app.penaltyReturn = null;
-  hidePenaltyFade();
+  if (!keepPhaseFade) hidePenaltyFade();
   if (typeof window.closePenalty === 'function') window.closePenalty();
+}
+
+function syncMatchPhaseFades(S) {
+  if (!S || app.mode !== 'play') return;
+  if (S.phase === 'halftime') {
+    if (!app.halftimeFadeActive && !app.penaltyActive && !app.penaltyPending) {
+      app.halftimeFadeActive = true;
+      input.keys = {};
+      input.mouseDown = false;
+      input.mousePassDown = false;
+      input.tackleQueued = false;
+      resetTouchControls();
+      refreshControlVisibility();
+      showPhaseFade('HALF TIME');
+    }
+  } else if (app.halftimeFadeActive) {
+    app.halftimeFadeActive = false;
+    if (!app.penaltyActive && !app.penaltyPending && !app.penaltyReturn && !app.fulltimeFadeStarted) {
+      hidePenaltyFade();
+    }
+    refreshControlVisibility();
+  }
+
+  if (S.phase === 'fulltime') {
+    if (!app.fulltimeFadeStarted) {
+      app.fulltimeFadeStarted = true;
+      app.fulltimeFadeAt = performance.now();
+      app.halftimeFadeActive = false;
+      input.keys = {};
+      input.mouseDown = false;
+      input.mousePassDown = false;
+      input.tackleQueued = false;
+      resetTouchControls();
+      refreshControlVisibility();
+      showPhaseFade('FULL TIME');
+    }
+  }
+}
+
+function updatePhaseFades(now) {
+  if (app.fulltimeFadePendingReveal && now - app.fulltimeFadeAt >= 1800) {
+    app.fulltimeFadePendingReveal = false;
+    app.fulltimeFadeStarted = false;
+    hidePenaltyFade();
+  }
 }
 
 function clientNameForPlayer(p) {
@@ -2869,10 +2928,14 @@ function drawHUD(S, debug) {
   ctx.font = '800 17px Inter, system-ui, sans-serif';
   ctx.fillText(`${S.score[0]}  –  ${S.score[1]}`, bx + 137, by + bh / 2 + 0.5);
 
-  const total = (S.half - 1) * S.halfLength + Math.min(S.clock, S.halfLength);
+  const halfLen = S.halfLength > 0 ? S.halfLength : 180;
+  const halfProgress = clamp(S.clock / halfLen, 0, 1);
+  const displaySec = ((S.half - 1) + halfProgress) * 45 * 60;
   ctx.fillStyle = '#052e1e';
   ctx.font = '700 13px Inter, system-ui, sans-serif';
-  ctx.fillText(`${fmtClock(total)}  ${S.half === 1 ? '1H' : '2H'}`, bx + 326, by + bh / 2 + 0.5);
+  ctx.fillText(`${fmtClock(displaySec)}  ${S.half === 1 ? '1H' : '2H'}`, bx + 326, by + bh / 2 + 0.5);
+
+  const showKeyHints = !view.isMobile && !touchInput.active;
 
   // Camera & Auto-Dip toggle pills (top-left, clear of scoreboard & top-right #hudActions)
   const camRect = { x: 16, y: 12, w: 126, h: 28 };
@@ -2888,7 +2951,7 @@ function drawHUD(S, debug) {
   ctx.stroke();
   ctx.fillStyle = cam3d.mode === 'chase' ? '#7dd3fc' : '#e2e8f0';
   ctx.font = '700 10.5px Inter, system-ui, sans-serif';
-  ctx.fillText(`CAM: ${cam3d.mode === 'chase' ? 'CHASE' : 'TACTICAL'} [V]`, camRect.x + camRect.w / 2, camRect.y + camRect.h / 2 + 0.5);
+  ctx.fillText(`CAM: ${cam3d.mode === 'chase' ? 'CHASE' : 'TACTICAL'}${showKeyHints ? ' [V]' : ''}`, camRect.x + camRect.w / 2, camRect.y + camRect.h / 2 + 0.5);
 
   ctx.fillStyle = 'rgba(13, 19, 30, 0.84)';
   roundRectPath(dipRect.x, dipRect.y, dipRect.w, dipRect.h, 7);
@@ -2896,7 +2959,7 @@ function drawHUD(S, debug) {
   ctx.strokeStyle = cam3d.autoDip ? 'rgba(16, 185, 129, 0.55)' : 'rgba(255,255,255,0.14)';
   ctx.stroke();
   ctx.fillStyle = cam3d.autoDip ? '#6ee7b7' : '#94a3b8';
-  ctx.fillText(`DIP: ${cam3d.autoDip ? 'ON' : 'OFF'} [N]`, dipRect.x + dipRect.w / 2, dipRect.y + dipRect.h / 2 + 0.5);
+  ctx.fillText(`DIP: ${cam3d.autoDip ? 'ON' : 'OFF'}${showKeyHints ? ' [N]' : ''}`, dipRect.x + dipRect.w / 2, dipRect.y + dipRect.h / 2 + 0.5);
 
   if (S.messageTimer > 0 && S.message) {
     ctx.globalAlpha = Math.min(1, S.messageTimer * 2);
