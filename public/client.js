@@ -3951,11 +3951,13 @@ function connectRoom(roomId) {
         if (msg.roomState) applyRoomState(msg.roomState);
         showPlayView(msg.snapshot);
         syncPenaltyOverlay(app.S);
+        triggerKickoffFade();
         break;
       case 'state':
-        if (msg.snapshot) applySnapshot(msg.snapshot);
+        if (msg.snapshot) applySnapshot(msg.snapshot);  
         if (msg.events) handleSimEvents(msg.events);
         syncPenaltyOverlay(app.S);
+        syncMatchPhaseFades(app.S);
         break;
       case 'reaction':
         showReactionToast(msg.emoji, true);
