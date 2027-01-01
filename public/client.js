@@ -113,6 +113,8 @@ const app = {
   fulltimeFadeStarted: false,
   fulltimeFadeAt: 0,
   fulltimeFadePendingReveal: false,
+  kickoffFadeShown: false,
+  kickoffFadeTimer: null,
 };
 
 const net = {
@@ -1397,11 +1399,47 @@ function showPhaseFade(label) {
   fade.classList.add('pen-fade-on');
 }
 
+function triggerKickoffFade() {
+  if (app.kickoffFadeShown || app.mode !== 'play') return;
+  app.kickoffFadeShown = true;
+
+  input.keys = {};
+  input.mouseDown = false;
+  input.mousePassDown = false;
+  input.tackleQueued = false;
+  resetTouchControls();
+  refreshControlVisibility();
+
+  showPhaseFade('KICK OFF');
+
+  if (app.kickoffFadeTimer) {
+    clearTimeout(app.kickoffFadeTimer);
+  }
+  app.kickoffFadeTimer = setTimeout(() => {
+    app.kickoffFadeTimer = null;
+    if (
+      !app.penaltyActive &&
+      !app.penaltyPending &&
+      !app.penaltyReturn &&
+      !app.halftimeFadeActive &&
+      !app.fulltimeFadeStarted
+    ) {
+      hidePenaltyFade();
+    }
+    refreshControlVisibility();
+  }, 1250);
+}
+
 function resetPenaltyOverlay(keepPhaseFade = false) {
   app.penaltyActive = false;
   app.penaltyResolvedId = null;
   app.penaltyPending = null;
   app.penaltyReturn = null;
+  app.kickoffFadeShown = false;
+  if (app.kickoffFadeTimer) {
+    clearTimeout(app.kickoffFadeTimer);
+    app.kickoffFadeTimer = null;
+  }
   if (!keepPhaseFade) hidePenaltyFade();
   if (typeof window.closePenalty === 'function') window.closePenalty();
 }
@@ -3510,6 +3548,12 @@ $('copyRoomBtn').addEventListener('click', async () => {
 });
 
 function showMenuView(forceLegacyMenu = false) {
+  app.kickoffFadeShown = false;
+  if (app.kickoffFadeTimer) {
+    clearTimeout(app.kickoffFadeTimer);
+    app.kickoffFadeTimer = null;
+  }
+
   app.S = null;
   net.prevSnap = null;
   net.currSnap = null;
@@ -3562,7 +3606,8 @@ function showFulltimeView() {
   app.mode = 'fulltime';
   app.paused = false;
   app.settingsOpen = false;
-  resetPenaltyOverlay();
+  app.fulltimeFadePendingReveal = false;
+  resetPenaltyOverlay(true);
   resetTouchControls();
   refreshControlVisibility();
   const S = app.S;
@@ -3576,8 +3621,8 @@ function showFulltimeView() {
   $('pause').classList.add('hidden');
   $('settings').classList.add('hidden');
   $('fulltime').classList.remove('hidden');
+  setTimeout(() => hidePenaltyFade(), 650);
 }
-
 function startMatch() {
   tryLockLandscape();
   sendNet({ type: 'start_match', setup: collectSetup() });
@@ -3966,6 +4011,10 @@ function frame(now) {
   updateMouseWorld();
   maybeSendInput(now);
   updatePenaltyTransition(now);
+  updateMouseWorld();
+  maybeSendInput(now);
+  updatePenaltyTransition(now);
+  updatePhaseFades(now);
 
   const S = net.currSnap || app.S;
   const a = (S && net.prevSnap && app.mode === 'play' && !app.paused)
